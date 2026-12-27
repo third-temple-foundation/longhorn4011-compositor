@@ -46,6 +46,7 @@ typedef struct LhProtocolClient {
 
 typedef struct LhProtocolServer {
     int fd;
+    unsigned int owns_path;
     char path[LH_PROTOCOL_PATH_SIZE];
     LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
 } LhProtocolServer;
