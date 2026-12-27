@@ -70,7 +70,7 @@ fail:{int saved=errno;close(fd);errno=saved;}return -1;
 }
 int lh_input_discover(LhInputDevice *d,size_t cap){
  DIR *dir;struct dirent *ent;size_t count=0;
- if(!d||!cap){errno=EINVAL;return -1;}
+ if(!d||!cap||cap>LH_INPUT_MAX_DEVICES){errno=EINVAL;return -1;}
  for(size_t i=0;i<cap;i++){memset(&d[i],0,sizeof(d[i]));d[i].fd=-1;}
  dir=opendir("/dev/input");if(!dir)return -1;
  while((ent=readdir(dir))!=NULL&&count<cap){
@@ -86,7 +86,11 @@ int lh_input_discover(LhInputDevice *d,size_t cap){
  }
  closedir(dir);return (int)count;
 }
-void lh_input_devices_close(LhInputDevice *d,size_t count){if(!d)return;for(size_t i=0;i<count;i++)if(d[i].fd>=0){close(d[i].fd);d[i].fd=-1;}}
+void lh_input_devices_close(LhInputDevice *d,size_t count){
+ if(!d)return;
+ if(count>LH_INPUT_MAX_DEVICES)count=LH_INPUT_MAX_DEVICES;
+ for(size_t i=0;i<count;i++)if(d[i].fd>=0){close(d[i].fd);d[i].fd=-1;}
+}
 int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit,void *ctx){
  const unsigned char *p=data;size_t left=size;int records=0;
  if(!d||(!data&&size)||!emit||d->pending_size>=sizeof(d->pending)){errno=EINVAL;return -1;}
