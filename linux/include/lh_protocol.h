@@ -2,6 +2,7 @@
 #define LH_PROTOCOL_H
 
 #include "lh_compositor.h"
+#include "lh_input.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -17,7 +18,8 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_CREATE = 1,
     LH_PROTOCOL_PRESENT = 2,
     LH_PROTOCOL_MOVE = 3,
-    LH_PROTOCOL_DESTROY = 4
+    LH_PROTOCOL_DESTROY = 4,
+    LH_PROTOCOL_EVENT = 5
 } LhProtocolType;
 
 typedef struct LhProtocolMessage {
@@ -31,7 +33,22 @@ typedef struct LhProtocolMessage {
     uint32_t height;
     LhRect damage;
     int32_t status;
+    uint32_t event_kind;
+    uint32_t event_code;
+    int32_t event_value;
+    int64_t event_time_us;
+    int32_t pointer_x;
+    int32_t pointer_y;
 } LhProtocolMessage;
+
+typedef struct LhProtocolEvent {
+    uint32_t kind;
+    uint32_t code;
+    int32_t value;
+    int64_t time_us;
+    int32_t pointer_x;
+    int32_t pointer_y;
+} LhProtocolEvent;
 
 typedef struct LhProtocolClient {
     int fd;
@@ -47,6 +64,7 @@ typedef struct LhProtocolClient {
 typedef struct LhProtocolServer {
     int fd;
     unsigned int owns_path;
+    uint32_t focused_window_id;
     char path[LH_PROTOCOL_PATH_SIZE];
     LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
 } LhProtocolServer;
@@ -55,6 +73,12 @@ void lh_protocol_server_init(LhProtocolServer *server);
 int lh_protocol_server_open(LhProtocolServer *server);
 int lh_protocol_server_dispatch(LhProtocolServer *server,
                                 LhCompositor *compositor);
+int lh_protocol_server_sync_focus(LhProtocolServer *server,
+                                  LhCompositor *compositor);
+int lh_protocol_server_send_input(LhProtocolServer *server,
+                                  LhCompositor *compositor,
+                                  const LhInputEvent *event,
+                                  int32_t pointer_x, int32_t pointer_y);
 int lh_protocol_self_test(void);
 void lh_protocol_server_close(LhProtocolServer *server,
                               LhCompositor *compositor);
