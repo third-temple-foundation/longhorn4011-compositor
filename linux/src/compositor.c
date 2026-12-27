@@ -259,6 +259,24 @@ LhSurface *lh_compositor_window_surface(LhCompositor *c, uint32_t id)
     return w ? &w->surface : NULL;
 }
 
+uint32_t lh_compositor_hit_test(const LhCompositor *c, int32_t x, int32_t y)
+{
+    size_t i;
+
+    if (!c)
+        return 0;
+    for (i = c->window_count; i > 0; --i) {
+        const LhCompositorWindow *w = &c->windows[i - 1];
+        int64_t right = (int64_t)w->x + w->surface.width;
+        int64_t bottom = (int64_t)w->y + w->surface.height;
+
+        if (w->visible && x >= w->x && y >= w->y &&
+            (int64_t)x < right && (int64_t)y < bottom)
+            return w->id;
+    }
+    return 0;
+}
+
 int lh_compositor_window_damage(LhCompositor *c, uint32_t id,
                                 LhRect local)
 {
