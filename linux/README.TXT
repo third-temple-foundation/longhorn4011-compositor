@@ -38,7 +38,7 @@ Dumb buffers are CPU-renderable scanout allocations, not GPU acceleration.
 INPUT PATH
 ----------
 /dev/input/eventN -> capability filter -> poll() -> read()
--> partial-record assembly -> SYN_DROPPED recovery -> normalized event
+-> partial-record assembly -> SYN_DROPPED key-state recovery -> normalized event
 
 - enumerate up to 32 event nodes at startup
 - monitor /dev/input with inotify and rescan on device changes
@@ -48,7 +48,8 @@ INPUT PATH
 - handle EINTR, EAGAIN, EOF and device removal
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
-- hotplug rescans device nodes; no key/pointer state resynchronization
+- resynchronize EV_KEY state through EVIOCGKEY after dropped frames
+- hotplug rescans device nodes; reconnect baseline state is not synthesized
 - relative pointer coordinates; absolute pointer calibration not implemented
 
 Inspect devices:
@@ -123,7 +124,7 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add input-state synchronization after SYN_DROPPED and device reconnect.
+1. Add absolute pointer calibration and reconnect state policy.
 2. Add alpha surfaces and page-flipped scanout with vblank handling.
 3. Define the application surface protocol and client lifecycle.
 4. Add multiple outputs and display layout.
