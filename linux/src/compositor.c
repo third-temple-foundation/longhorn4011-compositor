@@ -820,7 +820,8 @@ static int ensure_blur_scratch(LhCompositor *c)
     size_t pixels;
     size_t line_pixels;
 
-    if (!c || !c->output.pixels) {
+    if (!c || !c->output.pixels || !c->output.width ||
+        !c->output.height || c->output.stride < c->output.width) {
         errno = EINVAL;
         return -1;
     }
@@ -1494,6 +1495,20 @@ done:
             lh_compositor_compose_damage(&c, damage,
                 LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
             !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00ffffff))
+            goto blur_fail;
+        /*
+         * A fully transparent glass panel must not force full-frame damage.
+         * Re-enabling opacity must invalidate the complete backdrop again.
+         */
+        if (lh_surface_fill(base_surface, (LhRect){0, 0, 1, 1},
+                            UINT32_C(0x00ffffff)) != 0 ||
+            lh_compositor_window_damage(&c, base_id,
+                                        (LhRect){0, 0, 1, 1}) != 0 ||
+            c.full_damage || c.damage_count != 1 ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            full || damage[0].x != 0 || damage[0].y != 0 ||
+            damage[0].width != 1 || damage[0].height != 1)
             goto blur_fail;
         if (lh_compositor_window_set_opacity(&c, glass_id, 128) != 0 ||
             !c.full_damage ||
