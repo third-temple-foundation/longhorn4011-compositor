@@ -93,7 +93,11 @@ void lh_input_devices_close(LhInputDevice *d,size_t count){
 }
 int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit,void *ctx){
  const unsigned char *p=data;size_t left=size;int records=0;
- if(!d||(!data&&size)||!emit||d->pending_size>=sizeof(d->pending)){errno=EINVAL;return -1;}
+ if (!d || (!data && size) || !emit ||
+     d->pending_size >= sizeof(d->pending)) {
+  errno = EINVAL;
+  return -1;
+ }
  while(left){
   if(d->pending_size){
    size_t need=sizeof(struct input_event)-d->pending_size,take=left<need?left:need;
@@ -146,8 +150,13 @@ static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
 {
  unsigned long current[WORDS(KEY_MAX)];
 
- if(!d||!emit||!d->decoder.sync_needed||d->decoder.dropped||!d->path[0])
+ if (!d || !emit || !d->decoder.sync_needed || d->decoder.dropped ||
+     !d->path[0])
   return 0;
+ if (d->fd < 0) {
+  errno = ENODEV;
+  return -1;
+ }
  memset(current,0,sizeof(current));
  if(ioctl(d->fd,EVIOCGKEY(sizeof(current)),current)<0)
   return -1;
