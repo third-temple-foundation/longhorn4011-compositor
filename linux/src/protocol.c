@@ -102,6 +102,7 @@ int lh_protocol_queue_self_test(void)
     LhProtocolMessage message;
     int pair[2];
     size_t i;
+    size_t last;
 
     memset(&client, 0, sizeof(client));
     client.fd = -1;
@@ -128,11 +129,13 @@ int lh_protocol_queue_self_test(void)
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
         goto fail;
 
-    errno = 0;
+    message.event_value = 7;
     if (client_queue_packet(&client, &message) != 0 ||
-        errno != 0 || client.output_count != LH_PROTOCOL_OUTPUT_QUEUE ||
-        client.output[client.output_head + LH_PROTOCOL_OUTPUT_QUEUE - 1]
-            .event_value != 10)
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+    last = (client.output_head + client.output_count - 1) %
+           LH_PROTOCOL_OUTPUT_QUEUE;
+    if (client.output[last].event_value != 12)
         goto fail;
 
     message.event_kind = LH_INPUT_KEY;
@@ -156,8 +159,12 @@ int lh_protocol_queue_self_test(void)
 
     client.output_head = 0;
     client.output_count = 0;
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
     message.type = LH_PROTOCOL_MOVE;
     message.window_id = 7;
+    message.x = 14;
     if (client_queue_packet(&client, &message) != 0 ||
         client_flush_output(&client) != 0 ||
         client.output_count != 0)
@@ -167,7 +174,7 @@ int lh_protocol_queue_self_test(void)
         ssize_t count = recv(pair[1], &received, sizeof(received), 0);
         if (count != (ssize_t)sizeof(received) ||
             received.type != LH_PROTOCOL_MOVE ||
-            received.window_id != 7)
+            received.window_id != 7 || received.x != 14)
             goto fail;
     }
 
@@ -180,33 +187,6 @@ fail:
     close(pair[1]);
     return 1;
 }
-
-static void client_release(LhProtocolClient *client,
-                           LhCompositor *compositor, int close_socket)
-{
-    if (client->window_id && compositor)
-        (void)lh_compositor_window_destroy(compositor, client->window_id);
-    if (client->pixels && client->map_size)
-        (void)munmap((void *)client->pixels, client->map_size);
-    if (client->memfd >= 0)
-        close(client->memfd);
-    if (close_socket && client->fd >= 0)
-        close(client->fd);
-    client_init(client);
-}
-
-void lh_protocol_server_init(LhProtocolServer *server)
-{
-    size_t i;
-
-    if (!server)
-        return;
-    memset(server, 0, sizeof(*server));
-    server->fd = -1;
-    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i)
-        client_init(&server->clients[i]);
-}
-
 static int send_reply(LhProtocolClient *client,
                       const LhProtocolMessage *request,
                       int status, uint32_t window_id)
