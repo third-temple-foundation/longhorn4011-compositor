@@ -471,6 +471,55 @@ int lh_compositor_self_test(void)
     int result = 1;
     int stage = 0;
 
+    {
+        LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
+        int full = 0;
+        size_t i;
+
+        if (lh_compositor_init(&c, 140, 140, UINT32_C(0x00112233)) != 0)
+            return 1;
+        if (lh_compositor_compose_damage(&c, damage,
+                                         LH_COMPOSITOR_MAX_DAMAGE,
+                                         &full) != 1 ||
+            !full || damage[0].x != 0 || damage[0].y != 0 ||
+            damage[0].width != 140 || damage[0].height != 140)
+            goto damage_done;
+        if (lh_compositor_damage(&c, (LhRect){2, 2, 1, 1}) != 0)
+            goto damage_done;
+        if (lh_compositor_compose_damage(&c, damage, 0, &full) != -1 ||
+            errno != EINVAL)
+            goto damage_done;
+        if (c.damage_count != 1)
+            goto damage_done;
+        if (lh_compositor_compose_damage(&c, damage,
+                                         LH_COMPOSITOR_MAX_DAMAGE,
+                                         &full) != 1 ||
+            full || damage[0].x != 2 || damage[0].y != 2 ||
+            damage[0].width != 1 || damage[0].height != 1)
+            goto damage_done;
+        for (i = 0; i < LH_COMPOSITOR_MAX_DAMAGE + 1; ++i) {
+            LhRect r = {
+                (int32_t)(i * 2), 130, 1, 1
+            };
+            if (lh_compositor_damage(&c, r) != 0)
+                goto damage_done;
+        }
+        if (!c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                                         LH_COMPOSITOR_MAX_DAMAGE,
+                                         &full) != 1 ||
+            !full || damage[0].x != 0 || damage[0].y != 0 ||
+            damage[0].width != 140 || damage[0].height != 140)
+            goto damage_done;
+        lh_compositor_destroy(&c);
+        goto damage_tests_done;
+damage_done:
+        lh_compositor_destroy(&c);
+        return 1;
+damage_tests_done:
+        ;
+    }
+
     stage = 1;
     if (lh_compositor_init(&c, 8, 6, UINT32_C(0x00101010)) != 0)
         return 1;
