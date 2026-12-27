@@ -1,6 +1,7 @@
 #include "lh_linux.h"
 #include "lh_compositor.h"
 #include "lh_input.h"
+#include "lh_protocol.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -741,6 +742,7 @@ int lh_drm_compositor_run(const char *path)
     DrmPick pick;
     LhCompositor compositor;
     LhInputDevice input_devices[LH_INPUT_MAX_DEVICES];
+    LhProtocolServer protocol_server;
     DesktopInput input;
     uint64_t dumb_cap = 0;
     uint64_t map_offset = 0;
@@ -786,6 +788,7 @@ int lh_drm_compositor_run(const char *path)
     memset(&pick, 0, sizeof(pick));
     memset(&compositor, 0, sizeof(compositor));
     memset(&input, 0, sizeof(input));
+    lh_protocol_server_init(&protocol_server);
     memset(&action, 0, sizeof(action));
     memset(&vt_action, 0, sizeof(vt_action));
     memset(&old_vt_mode, 0, sizeof(old_vt_mode));
@@ -962,6 +965,8 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     scene_ready = 1;
+    if (lh_protocol_server_open(&protocol_server) != 0)
+        fprintf(stderr, "LOCAL_CLIENTS=DISABLED: %s\\n", strerror(errno));
 
     bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay / 4u : 32u;
     if (bar_height == 0)
@@ -1114,6 +1119,12 @@ int lh_drm_compositor_run(const char *path)
                 ++active_inputs;
         events = lh_input_poll(input_devices, (size_t)input_count,
                                16, desktop_input_event, &input);
+        if (lh_protocol_server_dispatch(&protocol_server,
+                                        &compositor) < 0) {
+            perror("local application protocol");
+            result = 1;
+            break;
+        }
         if (input_watch_fd >= 0) {
             union {
                 struct inotify_event alignment;
@@ -1190,6 +1201,8 @@ done:
         close(input_watch_fd);
     if (input_count > 0)
         lh_input_devices_close(input_devices, (size_t)input_count);
+    lh_protocol_server_close(&protocol_server,
+                             scene_ready ? &compositor : NULL);
     if (scene_ready)
         lh_compositor_destroy(&compositor);
     if (!vt_active && display.modeset_active) {
