@@ -70,7 +70,7 @@ int lh_input_discover(LhInputDevice *d,size_t cap){
 void lh_input_devices_close(LhInputDevice *d,size_t count){if(!d)return;for(size_t i=0;i<count;i++)if(d[i].fd>=0){close(d[i].fd);d[i].fd=-1;}}
 int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit,void *ctx){
  const unsigned char *p=data;size_t left=size;int records=0;
- if(!d||(!data&&size)||!emit){errno=EINVAL;return -1;}
+ if(!d||(!data&&size)||!emit||d->pending_size>=sizeof(d->pending)){errno=EINVAL;return -1;}
  while(left){
   if(d->pending_size){
    size_t need=sizeof(struct input_event)-d->pending_size,take=left<need?left:need;
@@ -94,7 +94,11 @@ int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit
  return records;
 }
 int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx){
- struct pollfd fds[LH_INPUT_MAX_DEVICES];size_t map[LH_INPUT_MAX_DEVICES];nfds_t n=0;int ready,total=0;
+ struct pollfd fds[LH_INPUT_MAX_DEVICES];
+ size_t map[LH_INPUT_MAX_DEVICES];
+ nfds_t n=0;
+ int ready,total=0;
+
  if(!d||count>LH_INPUT_MAX_DEVICES||timeout< -1||!emit){errno=EINVAL;return -1;}
  for(size_t i=0;i<count;i++)if(d[i].fd>=0){fds[n]=(struct pollfd){.fd=d[i].fd,.events=POLLIN};map[n++]=i;}
  if (!n)
@@ -104,22 +108,49 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  } while (ready < 0 && errno == EINTR);
  if (ready <= 0)
   return ready;
+
  for(nfds_t i=0;i<n;i++){
   LhInputDevice *dev=&d[map[i]];
-  if(fds[i].revents&POLLIN)for(;;){
-   unsigned char buf[4096];ssize_t got=read(dev->fd,buf,sizeof(buf));
-   if(got>0){int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);if(rc<0)return -1;total+=rc;continue;}
-   if(got==0){close(dev->fd);dev->fd=-1;break;}
-   if (errno == EINTR)
-    continue;
-   if (errno == EAGAIN || errno == EWOULDBLOCK)
+  int drained=0;
+  if(fds[i].revents&POLLIN){
+   size_t budget=65536;
+   while(budget){
+    unsigned char buf[4096];
+    size_t request=budget<sizeof(buf)?budget:sizeof(buf);
+    ssize_t got=read(dev->fd,buf,request);
+    if(got>0){
+     int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);
+     if(rc<0)return -1;
+     total+=rc;
+     budget-=(size_t)got;
+     continue;
+    }
+    if(got==0){
+     drained=1;
+     break;
+    }
+    if(errno==EINTR)
+     continue;
+    if(errno==EAGAIN||errno==EWOULDBLOCK){
+     drained=1;
+     break;
+    }
+    drained=1;
     break;
-   close(dev->fd);dev->fd=-1;break;
+   }
   }
-  if(dev->fd>=0&&(fds[i].revents&(POLLERR|POLLHUP|POLLNVAL))){close(dev->fd);dev->fd=-1;dev->pending_size=0;}
+  if(dev->fd>=0 &&
+     (fds[i].revents&(POLLERR|POLLNVAL) ||
+      ((fds[i].revents&POLLHUP) &&
+       (!(fds[i].revents&POLLIN)||drained)))){
+   close(dev->fd);
+   dev->fd=-1;
+   dev->pending_size=0;
+  }
  }
  return total;
 }
+
 typedef struct TestState{unsigned int count;LhInputEvent last;}TestState;
 static int test_emit(const LhInputEvent *e,void *ctx){TestState *s=ctx;s->count++;s->last=*e;return 0;}
 int lh_input_self_test(void){
@@ -188,6 +219,19 @@ int lh_input_self_test(void){
   return 1;
 
  if (lh_input_poll(&d, 1, 0, test_emit, &s) != 0)
+  return 1;
+
+ if (pipe(pipefd) != 0)
+  return 1;
+ d.fd = pipefd[0];
+ if (write(pipefd[1], &r, sizeof(r) / 2) != (ssize_t)(sizeof(r) / 2)) {
+  close(pipefd[0]);
+  close(pipefd[1]);
+  return 1;
+ }
+ close(pipefd[1]);
+ if (lh_input_poll(&d, 1, 100, test_emit, &s) != 0 ||
+     d.fd != -1 || d.pending_size != 0 || s.count != 4)
   return 1;
  return 0;
 }
