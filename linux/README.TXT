@@ -41,13 +41,14 @@ INPUT PATH
 -> partial-record assembly -> SYN_DROPPED recovery -> normalized event
 
 - enumerate up to 32 event nodes at startup
+- monitor /dev/input with inotify and rescan on device changes
 - classify keyboard and relative/absolute pointer devices
 - retain hybrid keyboard/pointer devices
 - nonblocking reads with poll-based dispatch
 - handle EINTR, EAGAIN, EOF and device removal
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
-- startup discovery only; no hotplug monitor or key/pointer state resync
+- hotplug rescans device nodes; no key/pointer state resynchronization
 - relative pointer coordinates; absolute pointer calibration not implemented
 
 Inspect devices:
@@ -125,7 +126,7 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add hotplug monitoring and input state synchronization.
+1. Add input-state synchronization after SYN_DROPPED and device reconnect.
 2. Add alpha surfaces and page-flipped scanout with vblank handling.
 3. Define the application surface protocol and client lifecycle.
 4. Add multiple outputs and display layout.
