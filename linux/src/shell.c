@@ -135,6 +135,8 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
             compositor->output.pixels[(size_t)y *
                                       compositor->output.stride + x] = color;
     }
+    if (lh_compositor_damage(compositor, (LhRect){0, 0, width, height}) != 0)
+        return -1;
 
     top_height = 32;
     task_height = 44;
