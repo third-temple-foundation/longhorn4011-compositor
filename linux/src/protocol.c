@@ -408,6 +408,91 @@ static int handle_client_message(LhProtocolClient *client,
     return 0;
 }
 
+static LhProtocolClient *client_for_window(LhProtocolServer *server,
+                                                   uint32_t window_id)
+{
+    size_t i;
+
+    if (!server || !window_id)
+        return NULL;
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
+        if (server->clients[i].fd >= 0 &&
+            server->clients[i].window_id == window_id)
+            return &server->clients[i];
+    }
+    return NULL;
+}
+
+static int send_window_event(LhProtocolServer *server,
+                             LhCompositor *compositor,
+                             uint32_t window_id, uint32_t kind,
+                             uint32_t code, int32_t value, int64_t time_us,
+                             int32_t pointer_x, int32_t pointer_y)
+{
+    LhProtocolClient *client = client_for_window(server, window_id);
+    LhProtocolMessage message;
+    ssize_t sent;
+
+    if (!client)
+        return 0;
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = window_id;
+    message.event_kind = kind;
+    message.event_code = code;
+    message.event_value = value;
+    message.event_time_us = time_us;
+    message.pointer_x = pointer_x;
+    message.pointer_y = pointer_y;
+    sent = send(client->fd, &message, sizeof(message),
+                MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent == (ssize_t)sizeof(message))
+        return 0;
+    client_release(client, compositor, 1);
+    return -1;
+}
+
+int lh_protocol_server_sync_focus(LhProtocolServer *server,
+                                  LhCompositor *compositor)
+{
+    uint32_t old_id, new_id;
+
+    if (!server || !compositor)
+        return -1;
+    old_id = server->focused_window_id;
+    new_id = compositor->focused_id;
+    if (old_id == new_id)
+        return 0;
+    server->focused_window_id = new_id;
+    if (old_id)
+        (void)send_window_event(server, compositor, old_id,
+                                LH_PROTOCOL_EVENT_FOCUS, 0, 0, 0, 0, 0);
+    if (new_id)
+        (void)send_window_event(server, compositor, new_id,
+                                LH_PROTOCOL_EVENT_FOCUS, 0, 1, 0, 0, 0);
+    if (server->focused_window_id != compositor->focused_id)
+        server->focused_window_id = compositor->focused_id;
+    return 0;
+}
+
+int lh_protocol_server_send_input(LhProtocolServer *server,
+                                  LhCompositor *compositor,
+                                  const LhInputEvent *event,
+                                  int32_t pointer_x, int32_t pointer_y)
+{
+    if (!server || !compositor || !event)
+        return -1;
+    (void)lh_protocol_server_sync_focus(server, compositor);
+    if (!compositor->focused_id)
+        return 0;
+    return send_window_event(server, compositor, compositor->focused_id,
+                             (uint32_t)event->kind, event->code,
+                             event->value, event->time_us,
+                             pointer_x, pointer_y);
+}
+
 int lh_protocol_server_dispatch(LhProtocolServer *server,
                                 LhCompositor *compositor)
 {
@@ -433,8 +518,12 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
     do {
         ready = poll(fds, count, 0);
     } while (ready < 0 && errno == EINTR);
-    if (ready <= 0)
-        return ready;
+    if (ready < 0)
+        return -1;
+    if (ready == 0) {
+        (void)lh_protocol_server_sync_focus(server, compositor);
+        return 0;
+    }
 
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
         errno = EIO;
@@ -457,6 +546,7 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
         if (close_client)
             client_release(client, compositor, 1);
     }
+    (void)lh_protocol_server_sync_focus(server, compositor);
     return ready;
 }
 
