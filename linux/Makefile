@@ -10,8 +10,9 @@ endif
 
 BUILD := build
 TARGET := $(BUILD)/lh-linux
-SOURCES := src/main.c src/drm_probe.c
+SOURCES := src/main.c src/drm_probe.c src/input.c src/surface.c
 OBJECTS := $(SOURCES:src/%.c=$(BUILD)/%.o)
+HEADERS := $(wildcard include/*.h)
 
 .PHONY: all clean check
 all: $(TARGET)
@@ -19,7 +20,7 @@ all: $(TARGET)
 $(TARGET): $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(LDLIBS)
 
-$(BUILD)/%.o: src/%.c include/lh_linux.h
+$(BUILD)/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
