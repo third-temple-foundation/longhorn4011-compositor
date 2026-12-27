@@ -97,6 +97,8 @@ SURFACES
 - XRGB opaque surfaces remain the default for existing clients
 - opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
 - shell taskbar, sidebar and launcher use translucent opacity values
+- shell-owned surfaces consume pointer clicks without stealing application focus
+- pointer press/release pairs stay on one routing path across shell and application surfaces
 - no atomic KMS, multi-output, shell per-pixel glass material or blur
 - CPU composition remains unaccelerated; no GPU rendering path
 - fixed 64-window scene limit; up to 16 same-UID local clients
@@ -111,7 +113,8 @@ BUILD AND TEST
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests, including protocol backpressure, client transport,
-damage snapshot, dirty-scanout bounds and overlapping surface blits.
+damage snapshot, dirty-scanout bounds, overlapping surface blits,
+absolute-pointer queue coalescing and shell/application input routing.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled.
 
