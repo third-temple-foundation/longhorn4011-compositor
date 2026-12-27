@@ -884,16 +884,23 @@ int lh_drm_compositor_run(const char *path)
     fflush(stdout);
 
     while (!g_stop_requested) {
-        int events = lh_input_poll(input_devices, (size_t)input_count,
-                                   16, desktop_input_event, &input);
+        int active_inputs = 0;
+        int events;
         int damaged;
+        int i;
+
+        for (i = 0; i < input_count; ++i)
+            if (input_devices[i].fd >= 0)
+                ++active_inputs;
+        events = lh_input_poll(input_devices, (size_t)input_count,
+                               16, desktop_input_event, &input);
 
         if (events < 0) {
             perror("evdev poll");
             result = 1;
             break;
         }
-        if (input_count == 0) {
+        if (active_inputs == 0) {
             struct timespec idle = {0, 16000000L};
             (void)nanosleep(&idle, NULL);
         }
