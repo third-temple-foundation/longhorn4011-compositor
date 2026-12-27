@@ -99,7 +99,7 @@ SURFACES
 - XRGB opaque surfaces remain the default for existing clients
 - opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
 - Plex topbar, taskbar, sidebar and launcher use CPU backdrop box blur with translucent XRGB surfaces
-- backdrop blur uses a bounded radius of 1..12 pixels, a framebuffer snapshot and a single-column temporary buffer for safe separable passes
+- backdrop blur uses a bounded radius of 1..12 pixels, a framebuffer snapshot, one-column temporary buffer and sliding sums for O(1) work per pixel after window initialization
 - while a visible backdrop-blur surface is active, damage invalidation conservatively falls back to full-frame recomposition so blur never samples stale scanout pixels
 - shell-owned surfaces consume pointer clicks without stealing application focus
 - all evdev pointer buttons retain press/release routing across shell and application surfaces

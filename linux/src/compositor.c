@@ -1427,6 +1427,47 @@ done:
             c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
             goto blur_fail;
 
+        /*
+         * Nonuniform source verifies that the sliding sums preserve the
+         * separable horizontal-then-vertical integer averaging semantics.
+         */
+        blur_stage = 30;
+        {
+            size_t px, py;
+            for (py = 0; py < 5; ++py) {
+                for (px = 0; px < 5; ++px) {
+                    uint32_t red = (uint32_t)(px * 17u + py * 3u);
+                    uint32_t green = (uint32_t)(px * 5u + py * 21u);
+                    uint32_t blue = (uint32_t)(px * 11u + py * 7u);
+                    base_surface->pixels[py * base_surface->stride + px] =
+                        (red << 16) | (green << 8) | blue;
+                }
+            }
+        }
+        if (lh_compositor_window_damage(&c, base_id,
+                                        (LhRect){0, 0, 5, 5}) != 0 ||
+            lh_compositor_window_set_backdrop_blur(&c, glass_id, 2) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x00141a92))
+            goto blur_fail;
+
+        if (lh_surface_fill(base_surface, (LhRect){0, 0, 5, 5},
+                            UINT32_C(0x00000000)) != 0 ||
+            lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
+                            UINT32_C(0x00ffffff)) != 0 ||
+            lh_compositor_window_damage(&c, base_id,
+                                        (LhRect){0, 0, 5, 5}) != 0 ||
+            lh_compositor_window_set_backdrop_blur(&c, glass_id, 1) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e))
+            goto blur_fail;
+
         /* Exercise the maximum supported radius across all screen edges. */
         blur_stage = 31;
         if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 12) != 0 ||
