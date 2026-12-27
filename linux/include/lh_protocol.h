@@ -55,6 +55,7 @@ void lh_protocol_server_init(LhProtocolServer *server);
 int lh_protocol_server_open(LhProtocolServer *server);
 int lh_protocol_server_dispatch(LhProtocolServer *server,
                                 LhCompositor *compositor);
+int lh_protocol_self_test(void);
 void lh_protocol_server_close(LhProtocolServer *server,
                               LhCompositor *compositor);
 
