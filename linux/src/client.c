@@ -223,8 +223,10 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         sent = sendmsg(client->fd, &header, MSG_NOSIGNAL | MSG_DONTWAIT);
     } while (sent < 0 && errno == EINTR);
     if (sent != (ssize_t)sizeof(*message)) {
-        if (sent >= 0)
-            errno = EIO;
+        int saved = sent >= 0 ? EIO : errno;
+        close(client->fd);
+        client->fd = -1;
+        errno = saved;
         return -1;
     }
 
@@ -253,8 +255,13 @@ static int transact(LhClient *client, LhProtocolMessage *message,
                 errno = EPROTO;
                 return -1;
             }
-            if (queue_event(client, message) != 0)
+            if (queue_event(client, message) != 0) {
+                int saved = errno;
+                close(client->fd);
+                client->fd = -1;
+                errno = saved;
                 return -1;
+            }
             continue;
         }
         if (message->type != expected_type) {
