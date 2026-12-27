@@ -951,7 +951,7 @@ typedef struct DesktopInput {
     unsigned int alt_down;
     unsigned int meta_down;
     unsigned int caps_lock;
-    unsigned int pointer_button_consumed;
+    uint8_t pointer_buttons_consumed[(KEY_MAX + 8u) / 8u];
 } DesktopInput;
 
 static unsigned int desktop_key_down(const DesktopInput *input,
@@ -979,12 +979,35 @@ static void desktop_refresh_keyboard_state(DesktopInput *input)
 static int desktop_is_shell_window(const DesktopInput *input,
                                     uint32_t window_id)
 {
-    return input && window_id &&
+    return input && input->shell && window_id &&
         (window_id == input->primary_window ||
          window_id == input->bar_window ||
          window_id == input->taskbar_window ||
          window_id == input->sidebar_window ||
          window_id == input->shell->launcher_window);
+}
+
+static int desktop_button_is_consumed(const DesktopInput *input,
+                                      uint16_t code)
+{
+    if (!input || code > KEY_MAX)
+        return 0;
+    return (input->pointer_buttons_consumed[code / 8u] &
+            (uint8_t)(1u << (code % 8u))) != 0;
+}
+
+static void desktop_button_set_consumed(DesktopInput *input,
+                                        uint16_t code, int consumed)
+{
+    uint8_t mask;
+
+    if (!input || code > KEY_MAX)
+        return;
+    mask = (uint8_t)(1u << (code % 8u));
+    if (consumed)
+        input->pointer_buttons_consumed[code / 8u] |= mask;
+    else
+        input->pointer_buttons_consumed[code / 8u] &= (uint8_t)~mask;
 }
 
 static int desktop_input_event(const LhInputEvent *event, void *context)
@@ -995,7 +1018,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     if (event->kind == LH_INPUT_SYN_DROPPED) {
         desktop_refresh_keyboard_state(input);
         input->drag_id = 0;
-        input->pointer_button_consumed = 0;
+        memset(input->pointer_buttons_consumed, 0,
+               sizeof(input->pointer_buttons_consumed));
         (void)lh_protocol_server_send_input(input->protocol,
                                             input->compositor, event,
                                             input->pointer_x,
@@ -1090,52 +1114,61 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                                 input->drag_id, x, y);
             }
         }
-    } else if (event->kind == LH_INPUT_POINTER_BUTTON &&
-               event->code == BTN_LEFT) {
+    } else if (event->kind == LH_INPUT_POINTER_BUTTON) {
+        int left_button = event->code == BTN_LEFT;
+
         if (event->value == 1) {
             uint32_t id;
-            int action;
 
-            input->pointer_button_consumed = 0;
-            input->drag_id = 0;
-            action = lh_shell_pointer_action(input->compositor,
-                input->shell, input->pointer_x, input->pointer_y);
-            if (action == LH_SHELL_ACTION_CONSUMED) {
-                input->pointer_button_consumed = 1;
-                return 0;
+            desktop_button_set_consumed(input, event->code, 0);
+            if (left_button) {
+                int action;
+
+                input->drag_id = 0;
+                action = lh_shell_pointer_action(input->compositor,
+                    input->shell, input->pointer_x, input->pointer_y);
+                if (action == LH_SHELL_ACTION_CONSUMED) {
+                    desktop_button_set_consumed(input, event->code, 1);
+                    return 0;
+                }
+                if (action == LH_SHELL_ACTION_CLOSE_FOCUSED) {
+                    desktop_button_set_consumed(input, event->code, 1);
+                    (void)lh_protocol_server_request_close(input->protocol,
+                        input->compositor, input->compositor->focused_id);
+                    return 0;
+                }
             }
-            if (action == LH_SHELL_ACTION_CLOSE_FOCUSED) {
-                input->pointer_button_consumed = 1;
-                (void)lh_protocol_server_request_close(input->protocol,
-                    input->compositor, input->compositor->focused_id);
-                return 0;
-            }
+
             id = lh_compositor_hit_test(input->compositor,
                                         input->pointer_x,
                                         input->pointer_y);
             if (desktop_is_shell_window(input, id)) {
-                input->pointer_button_consumed = 1;
+                desktop_button_set_consumed(input, event->code, 1);
                 return 0;
             }
             if (id) {
                 int32_t x, y;
                 uint32_t width, height;
+
                 if (lh_compositor_focus(input->compositor, id) == 0)
                     (void)lh_protocol_server_sync_focus(input->protocol,
                                                         input->compositor);
-                if (lh_compositor_window_get_geometry(
+                if (left_button &&
+                    lh_compositor_window_get_geometry(
                         input->compositor, id, &x, &y,
                         &width, &height) == 0) {
                     int64_t title_top = (int64_t)y -
                                         LH_COMPOSITOR_TITLEBAR_HEIGHT;
                     int64_t close_left = (int64_t)x + width - 20;
                     int64_t close_top = (int64_t)y - 19;
+
                     if (input->pointer_y >= title_top &&
                         input->pointer_y < y) {
                         if ((int64_t)input->pointer_x >= close_left &&
                             (int64_t)input->pointer_x < (int64_t)x + width - 4 &&
                             (int64_t)input->pointer_y >= close_top &&
                             input->pointer_y < y - 4) {
+                            desktop_button_set_consumed(input, event->code, 1);
                             (void)lh_protocol_server_request_close(
                                 input->protocol, input->compositor, id);
                             return 0;
@@ -1156,11 +1189,11 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 }
             }
         } else if (event->value == 0) {
-            if (input->pointer_button_consumed) {
-                input->pointer_button_consumed = 0;
+            if (desktop_button_is_consumed(input, event->code)) {
+                desktop_button_set_consumed(input, event->code, 0);
                 return 0;
             }
-            if (input->drag_id) {
+            if (left_button && input->drag_id) {
                 input->drag_id = 0;
                 return 0;
             }
@@ -1204,6 +1237,7 @@ int lh_drm_desktop_input_self_test(void)
     uint32_t app_id = 0;
     int pair[2] = {-1, -1};
     size_t i;
+    unsigned int button_code;
     int result = 1;
 
     memset(&compositor, 0, sizeof(compositor));
@@ -1242,50 +1276,63 @@ int lh_drm_desktop_input_self_test(void)
 
     memset(&button, 0, sizeof(button));
     button.kind = LH_INPUT_POINTER_BUTTON;
-    button.code = BTN_LEFT;
     button.value = 1;
 
-    for (i = 0; i < sizeof(shell_points) / sizeof(shell_points[0]); ++i) {
-        input.pointer_x = shell_points[i].x;
-        input.pointer_y = shell_points[i].y;
-        if (lh_compositor_hit_test(&compositor, input.pointer_x,
-                                   input.pointer_y) == 0 ||
-            desktop_input_event(&button, &input) != 0 ||
-            compositor.focused_id != app_id ||
-            protocol.focused_window_id != app_id ||
-            !input.pointer_button_consumed ||
-            protocol.clients[0].output_count != 0)
-            goto done;
+    for (button_code = BTN_LEFT; button_code <= BTN_RIGHT; ++button_code) {
+        for (i = 0; i < sizeof(shell_points) / sizeof(shell_points[0]); ++i) {
+            input.pointer_x = shell_points[i].x;
+            input.pointer_y = shell_points[i].y;
+            button.code = (uint16_t)button_code;
+            if (lh_compositor_hit_test(&compositor, input.pointer_x,
+                                       input.pointer_y) == 0 ||
+                desktop_input_event(&button, &input) != 0 ||
+                compositor.focused_id != app_id ||
+                protocol.focused_window_id != app_id ||
+                !desktop_button_is_consumed(&input, button.code) ||
+                protocol.clients[0].output_count != 0)
+                goto done;
 
-        button.value = 0;
-        if (desktop_input_event(&button, &input) != 0 ||
-            input.pointer_button_consumed ||
-            protocol.clients[0].output_count != 0)
-            goto done;
-        button.value = 1;
+            /*
+             * Release on a different surface. Consumption belongs to the
+             * physical button, not the pointer's current location.
+             */
+            input.pointer_x = 320;
+            input.pointer_y = 200;
+            button.value = 0;
+            if (desktop_input_event(&button, &input) != 0 ||
+                desktop_button_is_consumed(&input, button.code) ||
+                protocol.clients[0].output_count != 0)
+                goto done;
+            button.value = 1;
+        }
     }
 
+    button.code = BTN_LEFT;
     input.pointer_x = 20;
     input.pointer_y = 450;
     if (desktop_input_event(&button, &input) != 0 ||
-        !shell.launcher_visible || !input.pointer_button_consumed ||
+        !shell.launcher_visible ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
+    input.pointer_x = 320;
+    input.pointer_y = 200;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
-        input.pointer_button_consumed)
+        desktop_button_is_consumed(&input, BTN_LEFT))
         goto done;
 
     input.pointer_x = shell.launcher_x + 30;
     input.pointer_y = shell.launcher_y + 110;
     button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
-        shell.launcher_visible || !input.pointer_button_consumed ||
+        shell.launcher_visible ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
-        input.pointer_button_consumed ||
+        desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
 
@@ -1297,6 +1344,8 @@ int lh_drm_desktop_input_self_test(void)
         desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 1)
         goto done;
+    input.pointer_x = 200;
+    input.pointer_y = 450;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 2 ||
@@ -1310,6 +1359,38 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[1].event_value != 0)
         goto done;
 
+    button.code = BTN_RIGHT;
+    input.pointer_x = 320;
+    input.pointer_y = 200;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        protocol.clients[0].output_count != 3)
+        goto done;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        protocol.clients[0].output_count != 4 ||
+        protocol.clients[0].output[2].event_code != BTN_RIGHT ||
+        protocol.clients[0].output[2].event_value != 1 ||
+        protocol.clients[0].output[3].event_code != BTN_RIGHT ||
+        protocol.clients[0].output[3].event_value != 0)
+        goto done;
+
+    button.code = BTN_LEFT;
+    input.pointer_x = 465;
+    input.pointer_y = 168;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 5 ||
+        protocol.clients[0].output[4].event_kind != LH_PROTOCOL_EVENT_CLOSE ||
+        protocol.clients[0].output[4].event_value != 1)
+        goto done;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 5)
+        goto done;
+
     result = 0;
 
 done:
@@ -1321,6 +1402,7 @@ done:
         close(pair[1]);
     return result;
 }
+
 
 static int copy_compositor_to_scanout_buffer(const LhCompositor *compositor,
                                               void *map, uint32_t pitch,

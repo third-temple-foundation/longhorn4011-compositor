@@ -98,7 +98,8 @@ SURFACES
 - opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
 - shell taskbar, sidebar and launcher use translucent opacity values
 - shell-owned surfaces consume pointer clicks without stealing application focus
-- pointer press/release pairs stay on one routing path across shell and application surfaces
+- all evdev pointer buttons retain press/release routing across shell and application surfaces
+- shell hits never steal focus; titlebar close consumes its matching release
 - no atomic KMS, multi-output, shell per-pixel glass material or blur
 - CPU composition remains unaccelerated; no GPU rendering path
 - fixed 64-window scene limit; up to 16 same-UID local clients
