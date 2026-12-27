@@ -2,6 +2,7 @@
 #include "lh_input.h"
 #include "lh_compositor.h"
 #include "lh_protocol.h"
+#include "lh_client.h"
 #include "lh_shell.h"
 #include <errno.h>
 #include <inttypes.h>
