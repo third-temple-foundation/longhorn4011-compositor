@@ -36,5 +36,8 @@ int lh_input_feed(LhInputDevice *, const void *, size_t, LhInputEmit, void *);
 int lh_input_poll(LhInputDevice *, size_t, int, LhInputEmit, void *);
 int lh_input_configure_pointer_bounds(LhInputDevice *, size_t,
                                       uint32_t width, uint32_t height);
+uint32_t lh_input_key_to_unicode(uint16_t code, int shift, int caps_lock);
+int lh_input_key_is_down(const LhInputDevice *, size_t, uint16_t code);
+int lh_input_caps_lock_is_on(const LhInputDevice *, size_t);
 int lh_input_self_test(void);
 #endif

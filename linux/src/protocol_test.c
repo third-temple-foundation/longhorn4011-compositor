@@ -55,6 +55,14 @@ static void protocol_test_child(void)
         event.kind != LH_INPUT_KEY || event.code != KEY_A ||
         event.value != 1 || event.time_us != 123)
         _exit(16);
+    if (lh_client_poll_event(&client, &event, 1000) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_TEXT || event.code != 'a' ||
+        event.value != 1)
+        _exit(23);
+    if (lh_client_poll_event(&client, &event, 1000) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_TEXT ||
+        event.code != UINT32_C(0x1f600) || event.value != 1)
+        _exit(24);
     if (lh_client_move(&client, 4, 5) != 0)
         _exit(17);
     if (lh_client_poll_event(&client, &event, 1500) != 1 ||
@@ -81,6 +89,7 @@ int lh_protocol_self_test(void)
     int saw_present = 0;
     int saw_move = 0;
     int sent_input = 0;
+    int sent_text = 0;
     int sent_close = 0;
     int saw_title = 0;
     int saw_opacity = 0;
@@ -161,10 +170,20 @@ int lh_protocol_self_test(void)
                 };
                 saw_present = 1;
                 if (!sent_input) {
+                    errno = 0;
+                    if (lh_protocol_server_send_text(&server, &compositor,
+                                                     UINT32_C(0xd800)) != -1 ||
+                        errno != EINVAL)
+                        goto done;
                     if (lh_protocol_server_send_input(&server, &compositor,
-                                                      &event, 5, 6) != 0)
+                                                      &event, 5, 6) != 0 ||
+                        lh_protocol_server_send_text(&server, &compositor,
+                                                     'a') != 0 ||
+                        lh_protocol_server_send_text(&server, &compositor,
+                                                     UINT32_C(0x1f600)) != 0)
                         goto done;
                     sent_input = 1;
+                    sent_text = 1;
                 }
             }
         }
@@ -190,7 +209,7 @@ int lh_protocol_self_test(void)
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
         !saw_create || !saw_present || !saw_move || !sent_input ||
-        !sent_close || !saw_title || !saw_opacity ||
+        !sent_text || !sent_close || !saw_title || !saw_opacity ||
         !saw_pixel_format || compositor.window_count != 0)
         goto done;
 

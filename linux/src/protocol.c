@@ -749,6 +749,23 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
                              pointer_x, pointer_y);
 }
 
+int lh_protocol_server_send_text(LhProtocolServer *server,
+                                 LhCompositor *compositor,
+                                 uint32_t codepoint)
+{
+    if (!server || !compositor || codepoint < 0x20 ||
+        codepoint > 0x10ffff ||
+        (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+        errno = EINVAL;
+        return -1;
+    }
+    (void)lh_protocol_server_sync_focus(server, compositor);
+    if (!compositor->focused_id)
+        return 0;
+    return send_window_event(server, compositor, compositor->focused_id,
+                             LH_PROTOCOL_EVENT_TEXT, codepoint, 1, 0, 0, 0);
+}
+
 int lh_protocol_server_request_close(LhProtocolServer *server,
                                      LhCompositor *compositor,
                                      uint32_t window_id)

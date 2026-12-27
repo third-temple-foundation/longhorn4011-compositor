@@ -803,13 +803,44 @@ typedef struct DesktopInput {
     uint32_t drag_id;
     int32_t drag_offset_x;
     int32_t drag_offset_y;
+    LhInputDevice *devices;
+    size_t device_count;
+    unsigned int shift_down;
+    unsigned int control_down;
+    unsigned int alt_down;
+    unsigned int meta_down;
+    unsigned int caps_lock;
 } DesktopInput;
+
+static unsigned int desktop_key_down(const DesktopInput *input,
+                                     uint16_t left, uint16_t right)
+{
+    int a = lh_input_key_is_down(input->devices, input->device_count, left);
+    int b = lh_input_key_is_down(input->devices, input->device_count, right);
+
+    return (a > 0 || b > 0) ? 1u : 0u;
+}
+
+static void desktop_refresh_keyboard_state(DesktopInput *input)
+{
+    int caps;
+
+    input->shift_down = desktop_key_down(input, KEY_LEFTSHIFT, KEY_RIGHTSHIFT);
+    input->control_down = desktop_key_down(input, KEY_LEFTCTRL, KEY_RIGHTCTRL);
+    input->alt_down = desktop_key_down(input, KEY_LEFTALT, KEY_RIGHTALT);
+    input->meta_down = desktop_key_down(input, KEY_LEFTMETA, KEY_RIGHTMETA);
+    caps = lh_input_caps_lock_is_on(input->devices, input->device_count);
+    if (caps >= 0)
+        input->caps_lock = (unsigned int)caps;
+}
 
 static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
+    uint32_t text_codepoint = 0;
 
     if (event->kind == LH_INPUT_SYN_DROPPED) {
+        desktop_refresh_keyboard_state(input);
         input->drag_id = 0;
         (void)lh_protocol_server_send_input(input->protocol,
                                             input->compositor, event,
@@ -817,15 +848,43 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                             input->pointer_y);
         return 0;
     }
-    if (event->kind == LH_INPUT_KEY && event->value == 1) {
-        if (event->code == KEY_ESC) {
+    if (event->kind == LH_INPUT_KEY) {
+        switch (event->code) {
+        case KEY_LEFTSHIFT:
+        case KEY_RIGHTSHIFT:
+        case KEY_LEFTCTRL:
+        case KEY_RIGHTCTRL:
+        case KEY_LEFTALT:
+        case KEY_RIGHTALT:
+        case KEY_LEFTMETA:
+        case KEY_RIGHTMETA:
+            desktop_refresh_keyboard_state(input);
+            break;
+        case KEY_CAPSLOCK:
+            if (event->value == 1) {
+                int caps = lh_input_caps_lock_is_on(
+                    input->devices, input->device_count);
+                if (caps >= 0)
+                    input->caps_lock = (unsigned int)caps;
+                else
+                    input->caps_lock = !input->caps_lock;
+            }
+            break;
+        default:
+            break;
+        }
+        if ((event->value == 1 || event->value == 2) &&
+            !input->control_down && !input->alt_down && !input->meta_down)
+            text_codepoint = lh_input_key_to_unicode(
+                event->code, input->shift_down, input->caps_lock);
+        if (event->value == 1 && event->code == KEY_ESC) {
             if (input->shell->launcher_visible)
                 (void)lh_shell_dismiss_launcher(input->compositor,
                                                 input->shell);
             else
                 g_stop_requested = 1;
             return 0;
-        } else if (event->code == KEY_TAB) {
+        } else if (event->value == 1 && event->code == KEY_TAB) {
             (void)lh_compositor_focus_next(input->compositor);
             (void)lh_protocol_server_sync_focus(input->protocol,
                                                 input->compositor);
@@ -954,6 +1013,10 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                         input->compositor, event,
                                         input->pointer_x,
                                         input->pointer_y);
+    if (text_codepoint)
+        (void)lh_protocol_server_send_text(input->protocol,
+                                           input->compositor,
+                                           text_codepoint);
     return 0;
 }
 
@@ -1297,6 +1360,7 @@ int lh_drm_compositor_run(const char *path)
     input.compositor = &compositor;
     input.protocol = &protocol_server;
     input.shell = &shell;
+    input.devices = input_devices;
     input.primary_window = shell.main_window;
     input.bar_window = shell.topbar_window;
     input.taskbar_window = shell.taskbar_window;
@@ -1369,6 +1433,8 @@ int lh_drm_compositor_run(const char *path)
         perror("configure absolute pointer range");
         goto done;
     }
+    input.device_count = (size_t)input_count;
+    desktop_refresh_keyboard_state(&input);
     input_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (input_watch_fd >= 0 &&
         inotify_add_watch(input_watch_fd, "/dev/input",
@@ -1539,6 +1605,8 @@ int lh_drm_compositor_run(const char *path)
                     perror("configure reconnected pointer range");
                     input_count = 0;
                 }
+                input.device_count = (size_t)input_count;
+                desktop_refresh_keyboard_state(&input);
             }
         }
 

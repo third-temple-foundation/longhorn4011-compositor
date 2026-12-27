@@ -24,6 +24,70 @@ static void key_state_load(LhInputDecoder *d,const unsigned long *current){
  for(unsigned int code=0;code<=KEY_MAX;code++)
   key_state_set(d,code,bit(current,code));
 }
+uint32_t lh_input_key_to_unicode(uint16_t code,int shift,int caps_lock){
+ int upper=(!!shift)^(!!caps_lock);
+ switch(code){
+ case KEY_A:return upper?'A':'a'; case KEY_B:return upper?'B':'b';
+ case KEY_C:return upper?'C':'c'; case KEY_D:return upper?'D':'d';
+ case KEY_E:return upper?'E':'e'; case KEY_F:return upper?'F':'f';
+ case KEY_G:return upper?'G':'g'; case KEY_H:return upper?'H':'h';
+ case KEY_I:return upper?'I':'i'; case KEY_J:return upper?'J':'j';
+ case KEY_K:return upper?'K':'k'; case KEY_L:return upper?'L':'l';
+ case KEY_M:return upper?'M':'m'; case KEY_N:return upper?'N':'n';
+ case KEY_O:return upper?'O':'o'; case KEY_P:return upper?'P':'p';
+ case KEY_Q:return upper?'Q':'q'; case KEY_R:return upper?'R':'r';
+ case KEY_S:return upper?'S':'s'; case KEY_T:return upper?'T':'t';
+ case KEY_U:return upper?'U':'u'; case KEY_V:return upper?'V':'v';
+ case KEY_W:return upper?'W':'w'; case KEY_X:return upper?'X':'x';
+ case KEY_Y:return upper?'Y':'y'; case KEY_Z:return upper?'Z':'z';
+ case KEY_1:return shift?'!':'1'; case KEY_2:return shift?'@':'2';
+ case KEY_3:return shift?'#':'3'; case KEY_4:return shift?'$':'4';
+ case KEY_5:return shift?'%':'5'; case KEY_6:return shift?'^':'6';
+ case KEY_7:return shift?'&':'7'; case KEY_8:return shift?'*':'8';
+ case KEY_9:return shift?'(':'9'; case KEY_0:return shift?')':'0';
+ case KEY_MINUS:return shift?'_':'-'; case KEY_EQUAL:return shift?'+':'=';
+ case KEY_LEFTBRACE:return shift?'{':'[';
+ case KEY_RIGHTBRACE:return shift?'}':']';
+ case KEY_BACKSLASH:return shift?'|':'\\';
+ case KEY_SEMICOLON:return shift?':':';';
+ case KEY_APOSTROPHE:return shift?'"':'\'';
+ case KEY_GRAVE:return shift?'~':'`';
+ case KEY_COMMA:return shift?'<':','; case KEY_DOT:return shift?'>':'.';
+ case KEY_SLASH:return shift?'?':'/'; case KEY_SPACE:return ' ';
+ default:return 0;
+ }
+}
+int lh_input_key_is_down(const LhInputDevice *devices,size_t count,
+                         uint16_t code){
+ unsigned long state[WORDS(KEY_MAX)];
+ int queried=0;
+ if((!devices&&count)||count>LH_INPUT_MAX_DEVICES||code>KEY_MAX){
+  errno=EINVAL;return -1;
+ }
+ for(size_t i=0;i<count;i++){
+  if(devices[i].fd<0||!devices[i].keyboard)continue;
+  memset(state,0,sizeof(state));
+  if(ioctl(devices[i].fd,EVIOCGKEY(sizeof(state)),state)==0){
+   queried=1;
+   if(bit(state,code))return 1;
+  }
+ }
+ return queried?0:-1;
+}
+int lh_input_caps_lock_is_on(const LhInputDevice *devices,size_t count){
+ unsigned long leds[WORDS(LED_MAX)];
+ int queried=0;
+ if((!devices&&count)||count>LH_INPUT_MAX_DEVICES){errno=EINVAL;return -1;}
+ for(size_t i=0;i<count;i++){
+  if(devices[i].fd<0||!devices[i].keyboard)continue;
+  memset(leds,0,sizeof(leds));
+  if(ioctl(devices[i].fd,EVIOCGLED(sizeof(leds)),leds)==0){
+   queried=1;
+   if(bit(leds,LED_CAPSL))return 1;
+  }
+ }
+ return queried?0:-1;
+}
 int lh_input_decode(LhInputDecoder *d,const struct input_event *r,LhInputEmit emit,void *ctx){
  LhInputEvent e;
  if(!d||!r||!emit)return -1;
@@ -320,6 +384,19 @@ int lh_input_self_test(void){
  int pipefd[2];
  unsigned long key_snapshot[WORDS(KEY_MAX)] = {0};
 
+ if(lh_input_key_to_unicode(KEY_A,0,0)!='a'||
+    lh_input_key_to_unicode(KEY_A,1,0)!='A'||
+    lh_input_key_to_unicode(KEY_A,0,1)!='A'||
+    lh_input_key_to_unicode(KEY_A,1,1)!='a'||
+    lh_input_key_to_unicode(KEY_1,0,0)!='1'||
+    lh_input_key_to_unicode(KEY_1,1,0)!='!'||
+    lh_input_key_to_unicode(KEY_SEMICOLON,0,0)!=';'||
+    lh_input_key_to_unicode(KEY_SEMICOLON,1,0)!=':'||
+    lh_input_key_to_unicode(KEY_SPACE,0,0)!=' '||
+    lh_input_key_to_unicode(KEY_APOSTROPHE,0,0)!='\''||
+    lh_input_key_to_unicode(KEY_APOSTROPHE,1,0)!='"'||
+    lh_input_key_to_unicode(KEY_ESC,0,0)!=0)
+  return 1;
  memset(&d, 0, sizeof(d));
  d.fd = -1;
  lh_input_decoder_init(&d.decoder);

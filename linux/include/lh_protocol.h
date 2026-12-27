@@ -12,6 +12,7 @@
 #define LH_PROTOCOL_VERSION 4
 #define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
 #define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
+#define LH_PROTOCOL_EVENT_TEXT UINT32_C(0x102)
 #define LH_PROTOCOL_MAX_CLIENTS 16
 #define LH_PROTOCOL_OUTPUT_QUEUE 32
 #define LH_PROTOCOL_EVENT_FOCUS UINT32_C(0x100)
@@ -95,6 +96,9 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
 int lh_protocol_server_request_close(LhProtocolServer *server,
                                      LhCompositor *compositor,
                                      uint32_t window_id);
+int lh_protocol_server_send_text(LhProtocolServer *server,
+                                 LhCompositor *compositor,
+                                 uint32_t codepoint);
 int lh_protocol_self_test(void);
 int lh_protocol_queue_self_test(void);
 void lh_protocol_server_close(LhProtocolServer *server,

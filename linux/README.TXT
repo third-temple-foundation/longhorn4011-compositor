@@ -62,6 +62,9 @@ INPUT PATH
 - resynchronize EV_KEY state through EVIOCGKEY after dropped frames
 - hotplug rescans and reopens device nodes with a fresh key-state baseline
 - no synthetic key-down events are emitted for keys already held at open
+- built-in US keymap maps printable letters, digits and punctuation to ASCII
+- Shift and Caps Lock state are queried from EVIOCGKEY/EVIOCGLED
+- Ctrl, Alt and Meta suppress generated text events; raw key events remain available
 - each evdev fd is read with a bounded per-dispatch byte budget to limit starvation
 
 Inspect devices:
@@ -125,6 +128,8 @@ Operations:
 - TITLE updates the server-side titlebar
 - OPACITY controls window opacity from 0 (transparent) to 255 (opaque)
 - PIXEL_FORMAT selects XRGB32 or ARGB32; ARGB alpha is combined with window opacity
+- LH_PROTOCOL_EVENT_TEXT carries a Unicode scalar in event.code
+- raw EV_KEY events remain available independently for release and shortcut handling
 - DESTROY the client window
 
 The compositor owns titlebars and close controls. Clicking close queues
@@ -147,9 +152,9 @@ itself. The desktop wallpaper is a compositor-owned vertical gradient and is
 reconstructed on every damaged region. The taskbar, sidebar and launcher
 use software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
-glass textures, blur and full Plex glass effects. Clipboard, text input
-and a full application lifecycle manager remain unimplemented.
-
+glass textures, blur and full Plex glass effects. Clipboard and a full application lifecycle manager remain unimplemented.
+The built-in text translator is a fixed US layout; locale layouts and IME
+composition are not implemented.
 NATIVE COMPOSITOR SESSION
 ------------------------
     ./build/lh-linux --run /dev/dri/cardN
