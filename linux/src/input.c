@@ -163,14 +163,23 @@ static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
  return apply_key_state(&d->decoder,current,emit,ctx);
 }
 
-int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx){
+int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx)
+{
  struct pollfd fds[LH_INPUT_MAX_DEVICES];
  size_t map[LH_INPUT_MAX_DEVICES];
- nfds_t n=0;
- int ready,total=0;
+ nfds_t n = 0;
+ int ready, total = 0;
 
- if(!d||count>LH_INPUT_MAX_DEVICES||timeout< -1||!emit){errno=EINVAL;return -1;}
- for(size_t i=0;i<count;i++)if(d[i].fd>=0){fds[n]=(struct pollfd){.fd=d[i].fd,.events=POLLIN};map[n++]=i;}
+ if (!d || count > LH_INPUT_MAX_DEVICES || timeout < -1 || !emit) {
+  errno = EINVAL;
+  return -1;
+ }
+ for (size_t i = 0; i < count; ++i) {
+  if (d[i].fd >= 0) {
+   fds[n] = (struct pollfd){.fd = d[i].fd, .events = POLLIN};
+   map[n++] = i;
+  }
+ }
  if (!n)
   return 0;
  do {
@@ -179,49 +188,51 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  if (ready <= 0)
   return ready;
 
- for(nfds_t i=0;i<n;i++){
-  LhInputDevice *dev=&d[map[i]];
-  int drained=0;
-  int failed=0;
-  if(fds[i].revents&POLLIN){
-   size_t budget=65536;
-   while(budget){
+ for (nfds_t i = 0; i < n; ++i) {
+  LhInputDevice *dev = &d[map[i]];
+  int drained = 0;
+  int failed = 0;
+
+  if (fds[i].revents & POLLIN) {
+   size_t budget = 65536;
+   while (budget) {
     unsigned char buf[4096];
-    size_t request=budget<sizeof(buf)?budget:sizeof(buf);
-    ssize_t got=read(dev->fd,buf,request);
-    if(got>0){
-     int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);
-     if(rc<0)return -1;
-     total+=rc;
+    size_t request = budget < sizeof(buf) ? budget : sizeof(buf);
+    ssize_t got = read(dev->fd, buf, request);
+    if (got > 0) {
+     int rc = lh_input_feed(dev, buf, (size_t)got, emit, ctx);
+     if (rc < 0)
+      return -1;
+     total += rc;
      if (resync_device_keys(dev, emit, ctx) != 0) {
-      failed=1;
+      failed = 1;
       break;
      }
-     budget-=(size_t)got;
+     budget -= (size_t)got;
      continue;
     }
-    if(got==0){
-     drained=1;
+    if (got == 0) {
+     drained = 1;
      break;
     }
-    if(errno==EINTR)
+    if (errno == EINTR)
      continue;
-    if(errno==EAGAIN||errno==EWOULDBLOCK){
-     drained=1;
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+     drained = 1;
      break;
     }
-    drained=1;
-    failed=1;
+    drained = 1;
+    failed = 1;
     break;
    }
   }
-  if(dev->fd>=0 &&
-     (failed || (fds[i].revents&(POLLERR|POLLNVAL)) ||
-      ((fds[i].revents&POLLHUP) &&
-       (!(fds[i].revents&POLLIN)||drained)))){
+  if (dev->fd >= 0 &&
+      (failed || (fds[i].revents & (POLLERR | POLLNVAL)) ||
+       ((fds[i].revents & POLLHUP) &&
+        (!(fds[i].revents & POLLIN) || drained)))) {
    close(dev->fd);
-   dev->fd=-1;
-   dev->pending_size=0;
+   dev->fd = -1;
+   dev->pending_size = 0;
   }
  }
  return total;
