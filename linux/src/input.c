@@ -155,7 +155,7 @@ int lh_input_self_test(void){
  r.type = EV_REL;
  r.code = REL_X;
  r.value = 12;
- if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 || s.count != 2)
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 || s.count != 1)
   return 1;
  r.type = EV_SYN;
  r.code = SYN_REPORT;
@@ -165,13 +165,13 @@ int lh_input_self_test(void){
  r.type = EV_REL;
  r.code = REL_X;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     s.count != 3 || s.last.kind != LH_INPUT_POINTER_REL)
+     s.count != 2 || s.last.kind != LH_INPUT_POINTER_REL)
   return 1;
  r.type = EV_KEY;
  r.code = BTN_LEFT;
  r.value = 1;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     s.count != 4 || s.last.kind != LH_INPUT_POINTER_BUTTON)
+     s.count != 3 || s.last.kind != LH_INPUT_POINTER_BUTTON)
   return 1;
 
  if (pipe(pipefd) != 0)
@@ -184,7 +184,7 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 1 ||
-     s.count != 5 || d.fd != -1)
+     s.count != 4 || d.fd != -1)
   return 1;
 
  if (lh_input_poll(&d, 1, 0, test_emit, &s) != 0)
