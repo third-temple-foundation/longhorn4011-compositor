@@ -140,7 +140,7 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
         errno = EFBIG;
         return -1;
     }
-    memfd = memfd_create("longhorn4011-surface", MFD_CLOEXEC);
+    memfd = memfd_create("longhorn4011-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (memfd < 0)
         return -1;
     if (ftruncate(memfd, (off_t)bytes) != 0) {
