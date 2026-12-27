@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -66,7 +67,13 @@ static int client_queue_packet(LhProtocolClient *client,
                 pending->event_kind == message->event_kind &&
                 pending->event_code == message->event_code &&
                 pending->window_id == message->window_id) {
-                pending->event_value += message->event_value;
+                int64_t accumulated = (int64_t)pending->event_value +
+                                      message->event_value;
+                if (accumulated > INT32_MAX)
+                    accumulated = INT32_MAX;
+                if (accumulated < INT32_MIN)
+                    accumulated = INT32_MIN;
+                pending->event_value = (int32_t)accumulated;
                 pending->event_time_us = message->event_time_us;
                 pending->pointer_x = message->pointer_x;
                 pending->pointer_y = message->pointer_y;
