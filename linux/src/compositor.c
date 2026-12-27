@@ -397,13 +397,19 @@ int lh_compositor_damage(LhCompositor *c, LhRect screen)
     return 0;
 }
 
-int lh_compositor_compose(LhCompositor *c)
+int lh_compositor_compose_damage(LhCompositor *c,
+                                 LhRect *damage, size_t capacity,
+                                 int *full_damage)
 {
     LhRect full;
     size_t damage_count, i, j;
 
-    if (!c || !c->output.pixels)
+    if (!c || !c->output.pixels || !full_damage ||
+        (capacity && !damage) || capacity < c->damage_count) {
+        errno = EINVAL;
         return -1;
+    }
+    *full_damage = 0;
     if (!c->full_damage && !c->damage_count)
         return 0;
 
@@ -412,6 +418,17 @@ int lh_compositor_compose(LhCompositor *c)
     full.width = c->output.width;
     full.height = c->output.height;
     damage_count = c->full_damage ? 1 : c->damage_count;
+    if (c->full_damage) {
+        *full_damage = 1;
+        if (capacity < 1) {
+            errno = ENOSPC;
+            return -1;
+        }
+        damage[0] = full;
+    } else {
+        for (i = 0; i < damage_count; ++i)
+            damage[i] = c->damage[i];
+    }
 
     for (i = 0; i < damage_count; ++i) {
         const LhRect *r = c->full_damage ? &full : &c->damage[i];
@@ -432,6 +449,16 @@ int lh_compositor_compose(LhCompositor *c)
     c->damage_count = 0;
     c->full_damage = 0;
     return (int)damage_count;
+}
+
+int lh_compositor_compose(LhCompositor *c)
+{
+    LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
+    int full_damage = 0;
+
+    return lh_compositor_compose_damage(c, damage,
+                                        LH_COMPOSITOR_MAX_DAMAGE,
+                                        &full_damage);
 }
 
 int lh_compositor_self_test(void)
