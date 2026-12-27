@@ -241,6 +241,34 @@ int lh_protocol_queue_self_test(void)
         if (client_queue_packet(&client, &message) != 0)
             goto fail;
     }
+    message.event_kind = LH_INPUT_POINTER_REL;
+    message.event_code = REL_X;
+    message.event_value = 13;
+    if (client_queue_packet(&client, &message) != 0)
+        goto fail;
+    message.event_kind = LH_INPUT_KEY;
+    message.event_code = KEY_ENTER;
+    message.event_value = 1;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+    message.event_kind = LH_INPUT_POINTER_REL;
+    message.event_code = REL_X;
+    message.event_value = 3;
+    errno = 0;
+    if (client_queue_packet(&client, &message) == 0 ||
+        errno != ENOBUFS || !client.disconnect_pending)
+        goto fail;
+
+    client.output_head = 0;
+    client.output_count = 0;
+    client.disconnect_pending = 0;
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 2; ++i) {
+        message.event_kind = LH_PROTOCOL_EVENT_FOCUS;
+        message.event_code = (uint32_t)i;
+        if (client_queue_packet(&client, &message) != 0)
+            goto fail;
+    }
     message.event_kind = LH_INPUT_POINTER_ABS;
     message.event_code = ABS_X;
     message.event_value = 100;
