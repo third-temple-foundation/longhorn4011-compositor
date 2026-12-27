@@ -792,16 +792,25 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     term_installed = 1;
-    if (sigaction(SIGHUP, &action, &old_hup) != 0 ||
-        sigaction(SIGQUIT, &action, &old_quit) != 0 ||
-        sigaction(SIGTSTP, &action, &old_tstp) != 0 ||
-        sigaction(SIGPIPE, &action, &old_pipe) != 0) {
-        perror("install terminal shutdown handlers");
+    if (sigaction(SIGHUP, &action, &old_hup) != 0) {
+        perror("sigaction(SIGHUP)");
         goto done;
     }
     hup_installed = 1;
+    if (sigaction(SIGQUIT, &action, &old_quit) != 0) {
+        perror("sigaction(SIGQUIT)");
+        goto done;
+    }
     quit_installed = 1;
+    if (sigaction(SIGTSTP, &action, &old_tstp) != 0) {
+        perror("sigaction(SIGTSTP)");
+        goto done;
+    }
     tstp_installed = 1;
+    if (sigaction(SIGPIPE, &action, &old_pipe) != 0) {
+        perror("sigaction(SIGPIPE)");
+        goto done;
+    }
     pipe_installed = 1;
 
     vt_action.sa_handler = on_vt_release;
