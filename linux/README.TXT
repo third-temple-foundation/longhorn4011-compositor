@@ -124,7 +124,9 @@ damage snapshot, dirty-scanout bounds, overlapping surface blits in all four dir
 absolute-pointer queue coalescing and shell/application input routing.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Input state tests cover
-multiple keyboards and pointer devices without physical hardware.
+multiple keyboards and pointer devices without physical hardware. Decoder state
+is committed before resync callbacks and BTN_TOUCH maps into the left-button
+aggregate used by the desktop pointer path.
 
 LOCAL APPLICATION PROTOCOL
 --------------------------

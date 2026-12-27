@@ -74,7 +74,9 @@ int lh_input_key_is_down(const LhInputDevice *devices,size_t count,
   if(devices[i].fd<0||(!devices[i].keyboard&&!devices[i].pointer)||
      devices[i].decoder.dropped)continue;
   active=1;
-  if(key_state_get(&devices[i].decoder,code))return 1;
+  if(key_state_get(&devices[i].decoder,code)||
+     (code==BTN_LEFT&&devices[i].pointer&&
+      key_state_get(&devices[i].decoder,BTN_TOUCH)))return 1;
  }
  return active?0:-1;
 }
@@ -239,9 +241,13 @@ static int apply_key_state(LhInputDecoder *decoder,
    event.code=(uint16_t)code;
    event.value=now;
    event.time_us=0;
+   /*
+    * The kernel snapshot is authoritative. Publish it to the decoder before
+    * callbacks so aggregate state queries observe the reconciled value.
+    */
+   key_state_set(decoder,code,now);
    if(emit(&event,ctx)!=0)
     return -1;
-   key_state_set(decoder,code,now);
   }
  }
  decoder->sync_needed=0;
@@ -421,12 +427,18 @@ typedef struct TestState {
  unsigned int count;
  LhInputEvent last;
  LhInputEvent history[16];
+ const LhInputDecoder *state_decoder;
+ unsigned int state_mismatch;
 } TestState;
 static int test_emit(const LhInputEvent *e,void *ctx){
  TestState *s=ctx;
  if(s->count<16)s->history[s->count]=*e;
  s->count++;
  s->last=*e;
+ if(s->state_decoder&&
+    (e->kind==LH_INPUT_KEY||e->kind==LH_INPUT_POINTER_BUTTON)&&
+    key_state_get(s->state_decoder,e->code)!=(e->value!=0))
+  s->state_mismatch=1;
  return 0;
 }
 int lh_input_self_test(void){
@@ -533,12 +545,21 @@ int lh_input_self_test(void){
      d.decoder.dropped || !d.decoder.sync_needed)
   return 1;
  key_snapshot[BTN_LEFT / BPL] |= 1UL << (BTN_LEFT % BPL);
+ s.state_decoder=&d.decoder;
  if (apply_key_state(&d.decoder, key_snapshot, test_emit, &s) != 0 ||
      d.decoder.sync_needed || key_state_get(&d.decoder, KEY_A) ||
      !key_state_get(&d.decoder, BTN_LEFT) ||
      s.count != 4 || s.last.kind != LH_INPUT_POINTER_BUTTON ||
-     s.last.code != BTN_LEFT || s.last.value != 1)
+     s.last.code != BTN_LEFT || s.last.value != 1 ||
+     s.state_mismatch)
   return 1;
+ s.state_decoder=NULL;
+ if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=0)
+  return 1;
+ key_state_set(&aggregate[0].decoder,BTN_TOUCH,1);
+ if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=1)
+  return 1;
+ key_state_set(&aggregate[0].decoder,BTN_TOUCH,0);
  r.type = EV_REL;
  r.code = REL_X;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
