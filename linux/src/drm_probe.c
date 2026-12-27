@@ -627,6 +627,7 @@ done:
 
 typedef struct DesktopInput {
     LhCompositor *compositor;
+    LhProtocolServer *protocol;
     uint32_t primary_window;
     uint32_t bar_window;
     int32_t pointer_x;
@@ -642,16 +643,24 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
 
     if (event->kind == LH_INPUT_SYN_DROPPED) {
         input->drag_id = 0;
+        (void)lh_protocol_server_send_input(input->protocol,
+                                            input->compositor, event,
+                                            input->pointer_x,
+                                            input->pointer_y);
         return 0;
     }
     if (event->kind == LH_INPUT_KEY && event->value == 1) {
         if (event->code == KEY_ESC) {
             g_stop_requested = 1;
+            return 0;
         } else if (event->code == KEY_TAB) {
             uint32_t next = input->compositor->focused_id ==
                             input->primary_window
                 ? input->bar_window : input->primary_window;
             (void)lh_compositor_focus(input->compositor, next);
+            (void)lh_protocol_server_sync_focus(input->protocol,
+                                                input->compositor);
+            return 0;
         }
     } else if (event->kind == LH_INPUT_POINTER_REL) {
         if (event->code == REL_X) {
@@ -718,6 +727,10 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             input->drag_id = 0;
         }
     }
+    (void)lh_protocol_server_send_input(input->protocol,
+                                        input->compositor, event,
+                                        input->pointer_x,
+                                        input->pointer_y);
     return 0;
 }
 
@@ -993,6 +1006,7 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     input.compositor = &compositor;
+    input.protocol = &protocol_server;
     input.primary_window = panel_id;
     input.bar_window = bar_id;
     input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
