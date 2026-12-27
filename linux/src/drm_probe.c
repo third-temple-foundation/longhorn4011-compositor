@@ -49,6 +49,8 @@ typedef struct DrmDisplay {
     unsigned int front_buffer;
     unsigned int pending_buffer;
     unsigned int page_flip_pending;
+    LhRect pending_damage[LH_COMPOSITOR_MAX_DAMAGE];
+    size_t pending_damage_count;
     int modeset_active;
 } DrmDisplay;
 
@@ -66,6 +68,8 @@ static void page_flip_handler(int fd, unsigned int sequence,
                               unsigned int microseconds, void *user_data);
 static int dispatch_page_flip(DrmDisplay *display,
                               drmEventContext *event_context, int timeout_ms);
+static int synchronize_back_buffer(const LhCompositor *compositor,
+                                   DrmDisplay *display);
 
 static volatile sig_atomic_t g_stop_requested;
 static volatile sig_atomic_t g_vt_release_requested;
@@ -468,6 +472,95 @@ int lh_drm_scanout_copy_self_test(void)
     result = 0;
 done:
     return result;
+}
+
+
+int lh_drm_double_buffer_self_test(void)
+{
+    enum { WIDTH = 4, HEIGHT = 3, PITCH_PIXELS = 6 };
+    const uint32_t guard = UINT32_C(0xA5A5A5A5);
+    const LhRect damage[3] = {
+        {0, 0, 1, 1}, {3, 2, 1, 1}, {1, 1, 2, 1}
+    };
+    const uint32_t values[3] = {
+        UINT32_C(0x00112233), UINT32_C(0x00445566), UINT32_C(0x00778899)
+    };
+    LhCompositor compositor;
+    DrmDisplay display;
+    uint32_t source[WIDTH * HEIGHT];
+    uint32_t first[HEIGHT * PITCH_PIXELS];
+    uint32_t second[HEIGHT * PITCH_PIXELS];
+    uint32_t frame, x, y;
+
+    memset(&compositor, 0, sizeof(compositor));
+    memset(&display, 0, sizeof(display));
+    memset(source, 0, sizeof(source));
+    for (y = 0; y < HEIGHT; ++y) {
+        for (x = 0; x < PITCH_PIXELS; ++x) {
+            uint32_t value = x < WIDTH ? 0 : guard;
+            first[y * PITCH_PIXELS + x] = value;
+            second[y * PITCH_PIXELS + x] = value;
+        }
+    }
+
+    compositor.output.width = WIDTH;
+    compositor.output.height = HEIGHT;
+    compositor.output.stride = WIDTH;
+    compositor.output.pixels = source;
+    display.map = first;
+    display.pitch = PITCH_PIXELS * sizeof(uint32_t);
+    display.size = sizeof(first);
+    display.back_map = second;
+    display.back_pitch = PITCH_PIXELS * sizeof(uint32_t);
+    display.back_size = sizeof(second);
+    display.front_buffer = 0;
+
+    for (frame = 0; frame < 3; ++frame) {
+        unsigned int back = display.front_buffer ^ 1u;
+        void *back_map = back == 0 ? display.map : display.back_map;
+        uint32_t back_pitch = back == 0 ? display.pitch : display.back_pitch;
+        uint64_t back_size = back == 0 ? display.size : display.back_size;
+
+        for (x = 0; x < damage[frame].width; ++x) {
+            size_t index = (size_t)damage[frame].y * WIDTH +
+                           (uint32_t)damage[frame].x + x;
+            source[index] = values[frame] + x;
+        }
+        if (copy_compositor_to_scanout_buffer(
+                &compositor, back_map, back_pitch, back_size,
+                &damage[frame], 1) != 0)
+            return 1;
+
+        display.pending_damage[0] = damage[frame];
+        display.pending_damage_count = 1;
+        display.pending_buffer = back;
+        display.page_flip_pending = 1;
+        errno = 0;
+        if (synchronize_back_buffer(&compositor, &display) == 0 ||
+            errno != EBUSY)
+            return 1;
+
+        page_flip_handler(0, frame + 1, 0, 0, &display);
+        if (display.front_buffer != back || display.page_flip_pending ||
+            synchronize_back_buffer(&compositor, &display) != 0 ||
+            display.pending_damage_count != 0)
+            return 1;
+
+        for (y = 0; y < HEIGHT; ++y) {
+            for (x = 0; x < WIDTH; ++x) {
+                uint32_t expected = source[(size_t)y * WIDTH + x];
+                if (first[(size_t)y * PITCH_PIXELS + x] != expected ||
+                    second[(size_t)y * PITCH_PIXELS + x] != expected)
+                    return 1;
+            }
+            for (x = WIDTH; x < PITCH_PIXELS; ++x) {
+                if (first[(size_t)y * PITCH_PIXELS + x] != guard ||
+                    second[(size_t)y * PITCH_PIXELS + x] != guard)
+                    return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 int lh_drm_probe(const char *path)
@@ -956,7 +1049,9 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             if (id) {
                 int32_t x, y;
                 uint32_t width, height;
-                (void)lh_compositor_focus(input->compositor, id);
+                if (lh_compositor_focus(input->compositor, id) == 0)
+                    (void)lh_protocol_server_sync_focus(input->protocol,
+                                                        input->compositor);
                 if (id != input->primary_window &&
                     id != input->bar_window &&
                     id != input->taskbar_window &&
@@ -1080,6 +1175,52 @@ static int copy_compositor_to_scanout(const LhCompositor *compositor,
     return copy_compositor_to_scanout_buffer(compositor, display->map,
         display->pitch, display->size, damage, damage_count);
 }
+
+static int synchronize_back_buffer(const LhCompositor *compositor,
+                                   DrmDisplay *display)
+{
+    unsigned int back;
+    void *map;
+    uint32_t pitch;
+    uint64_t size;
+
+    if (!compositor || !display ||
+        display->pending_damage_count > LH_COMPOSITOR_MAX_DAMAGE ||
+        display->front_buffer > 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (display->page_flip_pending) {
+        errno = EBUSY;
+        return -1;
+    }
+    if (!display->pending_damage_count)
+        return 0;
+
+    back = display->front_buffer ^ 1u;
+    if (back == 0) {
+        map = display->map;
+        pitch = display->pitch;
+        size = display->size;
+    } else {
+        map = display->back_map;
+        pitch = display->back_pitch;
+        size = display->back_size;
+    }
+    if (!map || map == MAP_FAILED) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (copy_compositor_to_scanout_buffer(
+            compositor, map, pitch, size,
+            display->pending_damage,
+            display->pending_damage_count) != 0)
+        return -1;
+
+    display->pending_damage_count = 0;
+    return 0;
+}
+
 int lh_drm_compositor_run(const char *path)
 {
     DrmDisplay display;
@@ -1480,6 +1621,11 @@ int lh_drm_compositor_run(const char *path)
                     result = 1;
                 }
             }
+            if (!display.page_flip_pending &&
+                synchronize_back_buffer(&compositor, &display) != 0) {
+                perror("synchronize idle scanout buffer before VT release");
+                result = 1;
+            }
             if (result)
                 break;
             g_vt_release_requested = 0;
@@ -1628,6 +1774,11 @@ int lh_drm_compositor_run(const char *path)
             if (display.page_flip_pending)
                 continue;
         }
+        if (synchronize_back_buffer(&compositor, &display) != 0) {
+            perror("synchronize non-scanning DRM buffer");
+            result = 1;
+            break;
+        }
 
         damaged = lh_compositor_compose_damage(
             &compositor, damage, LH_COMPOSITOR_MAX_DAMAGE,
@@ -1655,10 +1806,20 @@ int lh_drm_compositor_run(const char *path)
                     result = 1;
                     break;
                 }
+                if (damage_count > LH_COMPOSITOR_MAX_DAMAGE) {
+                    errno = EOVERFLOW;
+                    perror("pending scanout damage overflow");
+                    result = 1;
+                    break;
+                }
+                memcpy(display.pending_damage, damage,
+                       damage_count * sizeof(display.pending_damage[0]));
+                display.pending_damage_count = damage_count;
                 display.pending_buffer = back;
                 rc = drmModePageFlip(display.fd, display.crtc_id, back_fb,
                                      DRM_MODE_PAGE_FLIP_EVENT, &display);
                 if (rc != 0) {
+                    display.pending_damage_count = 0;
                     print_drm_error("queue DRM page flip", rc);
                     result = 1;
                     break;
@@ -1687,6 +1848,11 @@ done:
                 "KMS page flip remained pending during cleanup\n");
             result = 1;
         }
+    }
+    if (!display.page_flip_pending && scene_ready &&
+        synchronize_back_buffer(&compositor, &display) != 0) {
+        perror("synchronize idle DRM buffer during cleanup");
+        result = 1;
     }
     if (input_watch_fd >= 0)
         close(input_watch_fd);

@@ -87,6 +87,8 @@ SURFACES
 - compositor returns the exact rendered damage snapshot to the scanout path
 - DRM copies only damaged rows and columns into the non-scanning buffer
 - one page flip may be pending; the buffer is reused only after its event
+- after completion, the exact dirty set is copied into the now-idle old-front buffer
+- both buffers remain pixel-coherent before the next partial frame is submitted
 - scanout copy validates output bounds, pitch and mapped buffer size
 - page-flip completion is drained before VT release and display restoration
 - XRGB opaque surfaces remain the default for existing clients
@@ -212,13 +214,15 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add more hotplug, VT handoff and real-device regression tests.
+1. Qualify page-flip, VT release/acquire and restore behavior on physical DRM hardware.
 2. Add atomic KMS and multiple outputs.
-3. Add clipboard, text input and full Plex glass presentation.
+3. Add clipboard, locale keymaps, IME composition and richer Plex glass materials.
 
 VERIFICATION BOUNDARY
 ---------------------
-CI compiles with strict C11 warnings and runs software-only tests.
+CI compiles with strict C11 warnings and runs software-only tests for
+protocol backpressure, client transport, damage bounds, evdev streams,
+compositor scenes and alternating double-buffer parity across frames.
 CI has no physical DRM device and does not prove scanout, VT handoff,
 input hardware behavior, GPU operation or display recovery.
 A successful --run session on a real dedicated VT is required before

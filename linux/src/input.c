@@ -326,15 +326,26 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
     size_t request = budget < sizeof(buf) ? budget : sizeof(buf);
     ssize_t got = read(dev->fd, buf, request);
     if (got > 0) {
-     int rc = lh_input_feed(dev, buf, (size_t)got,
-                            emit_calibrated, &dispatch);
-     if (rc < 0)
-      return -1;
-     total += rc;
-     if (resync_device_keys(dev, emit_calibrated, &dispatch) != 0) {
-      failed = 1;
-      break;
+     size_t offset = 0;
+     while (offset < (size_t)got) {
+      size_t needed = sizeof(struct input_event) - dev->pending_size;
+      size_t chunk = (size_t)got - offset;
+      int rc;
+      if (chunk > needed)
+       chunk = needed;
+      rc = lh_input_feed(dev, buf + offset, chunk,
+                         emit_calibrated, &dispatch);
+      if (rc < 0)
+       return -1;
+      total += rc;
+      offset += chunk;
+      if (resync_device_keys(dev, emit_calibrated, &dispatch) != 0) {
+       failed = 1;
+       break;
+      }
      }
+     if (failed)
+      break;
      budget -= (size_t)got;
      continue;
     }
