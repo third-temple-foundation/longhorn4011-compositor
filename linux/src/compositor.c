@@ -1,6 +1,7 @@
 #include "lh_compositor.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 static LhCompositorWindow *find_window(LhCompositor *c, uint32_t id,
