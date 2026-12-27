@@ -1786,6 +1786,13 @@ int lh_drm_compositor_run(const char *path)
                 }
             }
             if (changed) {
+                const LhInputEvent lost_input = {
+                    .kind = LH_INPUT_SYN_DROPPED,
+                    .code = SYN_DROPPED,
+                    .value = 0,
+                    .time_us = 0
+                };
+                (void)desktop_input_event(&lost_input, &input);
                 lh_input_devices_close(input_devices, (size_t)input_count);
                 input_count = lh_input_discover(input_devices,
                                                 LH_INPUT_MAX_DEVICES);
