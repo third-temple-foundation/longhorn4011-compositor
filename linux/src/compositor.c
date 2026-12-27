@@ -1354,7 +1354,7 @@ done:
                         base_surface->pixels[row * 5 + col],
                         c.blur_scratch[row * 5 + col],
                         c.output.pixels[row * 5 + col]);
-                fputc('\\n', stderr);
+                fputc('\n', stderr);
             }
             goto blur_fail;
         }
