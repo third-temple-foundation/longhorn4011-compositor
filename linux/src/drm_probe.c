@@ -702,7 +702,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                                  input->pointer_y);
             if (id) {
                 (void)lh_compositor_focus(input->compositor, id);
-                if (id == input->primary_window) {
+                if (id != input->bar_window) {
                     int32_t x, y;
                     if (lh_compositor_window_get_geometry(
                             input->compositor, id, &x, &y, NULL, NULL) == 0) {
