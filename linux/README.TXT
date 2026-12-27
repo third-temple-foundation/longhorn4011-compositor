@@ -6,6 +6,7 @@ STATUS
 NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
+DIRTY-RECTANGLE DRM SCANOUT COPY WITH PITCH/BOUNDS CHECKS.
 FIRST-PASS PLEX TOPBAR, TASKBAR, SIDEBAR AND DESKTOP WINDOW.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
@@ -53,6 +54,7 @@ INPUT PATH
 - resynchronize EV_KEY state through EVIOCGKEY after dropped frames
 - hotplug rescans device nodes; reconnect key state is not synthesized
 - relative pointer coordinates; absolute pointer calibration not implemented
+- each evdev fd is read with a bounded per-dispatch byte budget to limit starvation
 
 Inspect devices:
     ./build/lh-linux --input-list
@@ -70,6 +72,9 @@ SURFACES
 - clipped source-to-destination blit
 - synthetic bounds and clipping tests
 - damage rectangles with bounded queue and full-frame overflow fallback
+- compositor returns the exact rendered damage snapshot to the scanout path
+- DRM copies only damaged rows and columns into the dumb scanout buffer
+- scanout copy validates output bounds, pitch and mapped buffer size
 - opaque XRGB window surfaces; no alpha blending, blur or GPU acceleration
 - fixed 64-window scene limit; up to 16 same-UID local clients
 
@@ -78,7 +83,8 @@ BUILD AND TEST
     make clean all check
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
-software self-tests.
+software self-tests, including protocol backpressure, client transport,
+damage snapshot and dirty-scanout bounds tests.
 
 LOCAL APPLICATION PROTOCOL
 --------------------------
@@ -87,6 +93,11 @@ The compositor creates:
 
 The protocol uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED checks,
 and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
+Server replies and input events use a fixed 32-packet per-client FIFO.
+POLLOUT drains queued packets; pointer motion may coalesce at a full queue.
+A full queue containing non-coalescible events disconnects that client.
+Client transactions use a monotonic five-second deadline and reject
+truncated packets or unexpected received file descriptors.
 
 Operations:
 - CREATE one window per client connection
@@ -157,9 +168,9 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add interactive shell actions and application close requests.
-2. Add input calibration, key-state baseline on reconnect and robust hotplug tests.
-3. Add bounded asynchronous client event delivery and protocol abuse tests.
+1. Add interactive shell actions, window decorations and application close requests.
+2. Add absolute pointer calibration and key-state baseline on reconnect.
+3. Add more hotplug, VT handoff and real-device regression tests.
 4. Add atomic KMS page flipping and vblank scheduling.
 5. Add multiple outputs, clipboard, text input and full Plex glass presentation.
 
