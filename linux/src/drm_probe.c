@@ -367,7 +367,8 @@ int lh_drm_scanout_copy_self_test(void)
         }
     }
 
-    display.size -= sizeof(uint32_t);
+    display.size = (uint64_t)display.pitch +
+                   2u * sizeof(uint32_t);
     errno = 0;
     if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) == 0 ||
         errno != ERANGE)
