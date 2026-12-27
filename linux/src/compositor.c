@@ -1332,13 +1332,32 @@ done:
             goto blur_fail;
         blur_stage = 3;
         if (lh_compositor_compose_damage(&c, damage,
-                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
-            !full || damage[0].x != 0 || damage[0].y != 0 ||
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1)
+            goto blur_fail;
+        if (!full || damage[0].x != 0 || damage[0].y != 0 ||
             damage[0].width != 5 || damage[0].height != 5 ||
             c.output.pixels[1 * 5 + 1] != UINT32_C(0x000e0e8e) ||
             c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e) ||
-            c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
+            c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e)) {
+            int row;
+            fprintf(stderr,
+                "COMPOSITOR_BLUR_INITIAL full=%d damage=%d,%d,%u,%u pix=%08x scratch=%08x base=%08x\\n",
+                full, damage[0].x, damage[0].y, damage[0].width,
+                damage[0].height, c.output.pixels[2 * 5 + 2],
+                c.blur_scratch[2 * 5 + 2],
+                base_surface->pixels[2 * 5 + 2]);
+            for (row = 0; row < 5; ++row) {
+                int col;
+                fprintf(stderr, "BLUR_ROW_%d", row);
+                for (col = 0; col < 5; ++col)
+                    fprintf(stderr, " %08x/%08x/%08x",
+                        base_surface->pixels[row * 5 + col],
+                        c.blur_scratch[row * 5 + col],
+                        c.output.pixels[row * 5 + col]);
+                fputc('\\n', stderr);
+            }
             goto blur_fail;
+        }
 
         blur_stage = 4;
         if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
