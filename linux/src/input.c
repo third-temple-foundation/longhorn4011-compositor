@@ -554,6 +554,7 @@ int lh_input_self_test(void){
      s.state_mismatch)
   return 1;
  s.state_decoder=NULL;
+ aggregate[0].decoder.dropped=0;
  if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=0)
   return 1;
  key_state_set(&aggregate[0].decoder,BTN_TOUCH,1);
