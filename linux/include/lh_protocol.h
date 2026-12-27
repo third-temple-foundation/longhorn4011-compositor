@@ -65,6 +65,7 @@ typedef struct LhProtocolClient {
     int fd;
     int memfd;
     uid_t uid;
+    unsigned int disconnect_pending;
     uint32_t window_id;
     uint32_t width;
     uint32_t height;
