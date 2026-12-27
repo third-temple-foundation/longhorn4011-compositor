@@ -6,6 +6,7 @@ STATUS
 NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
+LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
 
@@ -26,7 +27,7 @@ FORBIDDEN RUNTIME DEPENDENCIES
 OWNERSHIP
 --------
 This project owns the compositor, surfaces, window lifecycle, focus,
-z-order, damage tracking, input routing, shell and Plex presentation.
+z-order, damage tracking, local input dispatch, shell and Plex presentation.
 It uses Linux kernel and hardware interfaces. It does not claim to
 replace the Linux kernel or ship its own GPU kernel driver.
 
@@ -69,7 +70,7 @@ SURFACES
 - synthetic bounds and clipping tests
 - damage rectangles with bounded queue and full-frame overflow fallback
 - opaque XRGB window surfaces; no alpha blending or GPU acceleration
-- fixed 64-window scene limit; no external application surface protocol
+- fixed 64-window scene limit; up to 16 same-UID local clients
 
 BUILD AND TEST
 --------------
