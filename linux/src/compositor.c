@@ -298,6 +298,27 @@ LhSurface *lh_compositor_window_surface(LhCompositor *c, uint32_t id)
     return w ? &w->surface : NULL;
 }
 
+int lh_compositor_window_get_geometry(const LhCompositor *c,
+                                      uint32_t id, int32_t *x, int32_t *y,
+                                      uint32_t *width, uint32_t *height)
+{
+    size_t i;
+
+    if (!c || !id)
+        return -1;
+    for (i = 0; i < c->window_count; ++i) {
+        const LhCompositorWindow *w = &c->windows[i];
+        if (w->id == id) {
+            if (x) *x = w->x;
+            if (y) *y = w->y;
+            if (width) *width = w->surface.width;
+            if (height) *height = w->surface.height;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 uint32_t lh_compositor_hit_test(const LhCompositor *c, int32_t x, int32_t y)
 {
     size_t i;
@@ -418,6 +439,8 @@ int lh_compositor_self_test(void)
     LhCompositor c;
     LhSurface *surface;
     uint32_t back_id, front_id;
+    int32_t window_x, window_y;
+    uint32_t window_width, window_height;
     int result = 1;
     int stage = 0;
 
@@ -476,6 +499,11 @@ int lh_compositor_self_test(void)
 
     stage = 6;
     if (lh_compositor_window_move(&c, front_id, 6, 4) != 0 ||
+        lh_compositor_window_get_geometry(&c, front_id, &window_x,
+                                           &window_y, &window_width,
+                                           &window_height) != 0 ||
+        window_x != 6 || window_y != 4 ||
+        window_width != 2 || window_height != 2 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x00aa0000) ||
         c.output.pixels[4 * 8 + 6] != UINT32_C(0x000000bb))
