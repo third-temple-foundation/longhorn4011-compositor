@@ -254,13 +254,18 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
         errno = EINVAL;
         return -1;
     }
+    if (fcntl(memfd, F_GET_SEALS) < 0 ||
+        fcntl(memfd, F_ADD_SEALS,
+              F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
+        return -1;
     mapping = mmap(NULL, (size_t)bytes, PROT_READ, MAP_SHARED, memfd, 0);
     if (mapping == MAP_FAILED)
         return -1;
     if (lh_compositor_window_create(compositor, message->x, message->y,
                                     message->width, message->height,
                                     &id) != 0) {
-        int saved = errno;
+        int saved = compositor->window_count >= LH_COMPOSITOR_MAX_WINDOWS
+            ? ENOSPC : ENOMEM;
         munmap(mapping, (size_t)bytes);
         errno = saved;
         return -1;
@@ -280,10 +285,9 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
     if (lh_compositor_window_damage(compositor, id,
                                     (LhRect){0, 0, message->width,
                                              message->height}) != 0) {
-        int saved = errno;
         (void)lh_compositor_window_destroy(compositor, id);
         munmap(mapping, (size_t)bytes);
-        errno = saved;
+        errno = EINVAL;
         return -1;
     }
 
@@ -350,7 +354,10 @@ static int handle_client_message(LhProtocolClient *client,
     }
 
     if (message.type == LH_PROTOCOL_CREATE) {
-        if (received_fd < 0 || message.window_id != 0) {
+        if (received_fd < 0) {
+            status = -EINVAL;
+        } else if (message.window_id != 0) {
+            close(received_fd);
             status = -EINVAL;
         } else if (handle_create(client, compositor, &message,
                                  received_fd) != 0) {
@@ -429,6 +436,10 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
     if (ready <= 0)
         return ready;
 
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = EIO;
+        return -1;
+    }
     if (fds[0].revents & POLLIN) {
         if (accept_clients(server) != 0)
             return -1;
