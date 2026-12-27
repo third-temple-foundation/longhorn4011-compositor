@@ -110,10 +110,13 @@ int lh_protocol_server_open(LhProtocolServer *server)
         errno = saved;
         return -1;
     }
-    if (chmod(server->path, 0600) != 0 || listen(fd, LH_PROTOCOL_MAX_CLIENTS) != 0) {
+    server->owns_path = 1;
+    if (chmod(server->path, 0600) != 0 ||
+        listen(fd, LH_PROTOCOL_MAX_CLIENTS) != 0) {
         int saved = errno;
         close(fd);
         unlink(server->path);
+        server->owns_path = 0;
         errno = saved;
         return -1;
     }
@@ -174,6 +177,7 @@ static int receive_message(int fd, LhProtocolMessage *message,
 
     memset(&header, 0, sizeof(header));
     memset(&control, 0, sizeof(control));
+    *received_fd = -1;
     vector.iov_base = message;
     vector.iov_len = sizeof(*message);
     header.msg_iov = &vector;
@@ -183,13 +187,7 @@ static int receive_message(int fd, LhProtocolMessage *message,
     received = recvmsg(fd, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
     if (received <= 0)
         return (int)received;
-    if (received != (ssize_t)sizeof(*message) ||
-        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
-        errno = EMSGSIZE;
-        return -2;
-    }
 
-    *received_fd = -1;
     for (cmsg = CMSG_FIRSTHDR(&header); cmsg;
          cmsg = CMSG_NXTHDR(&header, cmsg)) {
         size_t count, i;
@@ -207,6 +205,15 @@ static int receive_message(int fd, LhProtocolMessage *message,
             else
                 close(fds[i]);
         }
+    }
+
+    if (received != (ssize_t)sizeof(*message) ||
+        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || fd_count > 1) {
+        if (*received_fd >= 0)
+            close(*received_fd);
+        *received_fd = -1;
+        errno = EMSGSIZE;
+        return -2;
     }
     return (int)received;
 }
@@ -236,9 +243,13 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
         return -1;
     }
     bytes = (uint64_t)message->width * message->height * sizeof(uint32_t);
-    if (bytes > LH_PROTOCOL_MAX_SURFACE_BYTES || bytes > SIZE_MAX ||
-        fstat(memfd, &st) != 0 || st.st_size < 0 ||
-        (uint64_t)st.st_size < bytes) {
+    if (bytes > LH_PROTOCOL_MAX_SURFACE_BYTES || bytes > SIZE_MAX) {
+        errno = EFBIG;
+        return -1;
+    }
+    if (fstat(memfd, &st) != 0)
+        return -1;
+    if (st.st_size < 0 || (uint64_t)st.st_size < bytes) {
         errno = EINVAL;
         return -1;
     }
@@ -248,33 +259,39 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
     if (lh_compositor_window_create(compositor, message->x, message->y,
                                     message->width, message->height,
                                     &id) != 0) {
+        int saved = errno;
         munmap(mapping, (size_t)bytes);
+        errno = saved;
         return -1;
     }
+    surface = lh_compositor_window_surface(compositor, id);
+    if (!surface) {
+        (void)lh_compositor_window_destroy(compositor, id);
+        munmap(mapping, (size_t)bytes);
+        errno = EFAULT;
+        return -1;
+    }
+    for (y = 0; y < message->height; ++y) {
+        memcpy(surface->pixels + (size_t)y * surface->stride,
+               (const uint32_t *)mapping + (size_t)y * message->width,
+               (size_t)message->width * sizeof(uint32_t));
+    }
+    if (lh_compositor_window_damage(compositor, id,
+                                    (LhRect){0, 0, message->width,
+                                             message->height}) != 0) {
+        int saved = errno;
+        (void)lh_compositor_window_destroy(compositor, id);
+        munmap(mapping, (size_t)bytes);
+        errno = saved;
+        return -1;
+    }
+
     client->memfd = memfd;
     client->pixels = mapping;
     client->map_size = (size_t)bytes;
     client->width = message->width;
     client->height = message->height;
     client->window_id = id;
-
-    surface = lh_compositor_window_surface(compositor, id);
-    if (!surface) {
-        client_release(client, compositor, 0);
-        errno = EFAULT;
-        return -1;
-    }
-    for (y = 0; y < client->height; ++y) {
-        memcpy(surface->pixels + (size_t)y * surface->stride,
-               client->pixels + (size_t)y * client->width,
-               (size_t)client->width * sizeof(uint32_t));
-    }
-    if (lh_compositor_window_damage(compositor, id,
-                                    (LhRect){0, 0, client->width,
-                                             client->height}) != 0) {
-        client_release(client, compositor, 0);
-        return -1;
-    }
     return 0;
 }
 
@@ -441,7 +458,7 @@ void lh_protocol_server_close(LhProtocolServer *server,
         client_release(&server->clients[i], compositor, 1);
     if (server->fd >= 0)
         close(server->fd);
-    if (server->path[0])
+    if (server->owns_path && server->path[0])
         unlink(server->path);
     lh_protocol_server_init(server);
 }
