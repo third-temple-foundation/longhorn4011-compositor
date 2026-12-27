@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -15,6 +16,29 @@ static void client_init(LhClient *client)
     memset(client, 0, sizeof(*client));
     client->fd = -1;
     client->memfd = -1;
+}
+
+static int queue_event(LhClient *client,
+                       const LhProtocolMessage *message)
+{
+    size_t index;
+
+    if (client->event_count == sizeof(client->events) / sizeof(client->events[0])) {
+        errno = ENOBUFS;
+        return -1;
+    }
+    index = (client->event_head + client->event_count) %
+            (sizeof(client->events) / sizeof(client->events[0]));
+    client->events[index] = (LhProtocolEvent){
+        .kind = message->event_kind,
+        .code = message->event_code,
+        .value = message->event_value,
+        .time_us = message->event_time_us,
+        .pointer_x = message->pointer_x,
+        .pointer_y = message->pointer_y
+    };
+    ++client->event_count;
+    return 0;
 }
 
 static int transact(LhClient *client, LhProtocolMessage *message,
@@ -27,12 +51,13 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         unsigned char bytes[CMSG_SPACE(sizeof(int))];
     } control;
     ssize_t sent, received;
-    uint32_t expected_type = message->type;
+    uint32_t expected_type;
 
-    if (!client || client->fd < 0) {
+    if (!client || !message || client->fd < 0) {
         errno = ENOTCONN;
         return -1;
     }
+    expected_type = message->type;
     memset(&header, 0, sizeof(header));
     memset(&control, 0, sizeof(control));
     vector.iov_base = message;
@@ -57,15 +82,26 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         return -1;
     }
 
-    do {
-        received = recv(client->fd, message, sizeof(*message), 0);
-    } while (received < 0 && errno == EINTR);
-    if (received != (ssize_t)sizeof(*message) ||
-        message->magic != LH_PROTOCOL_MAGIC ||
-        message->version != LH_PROTOCOL_VERSION ||
-        message->type != expected_type) {
-        errno = EPROTO;
-        return -1;
+    for (;;) {
+        do {
+            received = recv(client->fd, message, sizeof(*message), 0);
+        } while (received < 0 && errno == EINTR);
+        if (received != (ssize_t)sizeof(*message) ||
+            message->magic != LH_PROTOCOL_MAGIC ||
+            message->version != LH_PROTOCOL_VERSION) {
+            errno = EPROTO;
+            return -1;
+        }
+        if (message->type == LH_PROTOCOL_EVENT) {
+            if (queue_event(client, message) != 0)
+                return -1;
+            continue;
+        }
+        if (message->type != expected_type) {
+            errno = EPROTO;
+            return -1;
+        }
+        break;
     }
     if (message->status < 0) {
         errno = -message->status;
@@ -222,6 +258,58 @@ int lh_client_move(LhClient *client, int32_t x, int32_t y)
     message.x = x;
     message.y = y;
     return transact(client, &message, -1);
+}
+
+int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
+                         int timeout_ms)
+{
+    struct pollfd descriptor;
+    LhProtocolMessage message;
+    ssize_t received;
+    size_t capacity;
+
+    if (!client || client->fd < 0 || !event || timeout_ms < -1) {
+        errno = EINVAL;
+        return -1;
+    }
+    capacity = sizeof(client->events) / sizeof(client->events[0]);
+    if (client->event_count) {
+        *event = client->events[client->event_head];
+        client->event_head = (client->event_head + 1) % capacity;
+        --client->event_count;
+        return 1;
+    }
+
+    descriptor.fd = client->fd;
+    descriptor.events = POLLIN;
+    descriptor.revents = 0;
+    do {
+        received = poll(&descriptor, 1, timeout_ms);
+    } while (received < 0 && errno == EINTR);
+    if (received <= 0)
+        return (int)received;
+    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = ECONNRESET;
+        return -1;
+    }
+
+    do {
+        received = recv(client->fd, &message, sizeof(message), 0);
+    } while (received < 0 && errno == EINTR);
+    if (received != (ssize_t)sizeof(message) ||
+        message.magic != LH_PROTOCOL_MAGIC ||
+        message.version != LH_PROTOCOL_VERSION ||
+        message.type != LH_PROTOCOL_EVENT) {
+        errno = EPROTO;
+        return -1;
+    }
+    event->kind = message.event_kind;
+    event->code = message.event_code;
+    event->value = message.event_value;
+    event->time_us = message.event_time_us;
+    event->pointer_x = message.pointer_x;
+    event->pointer_y = message.pointer_y;
+    return 1;
 }
 
 int lh_client_window_destroy(LhClient *client)
