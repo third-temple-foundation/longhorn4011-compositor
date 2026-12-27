@@ -380,7 +380,9 @@ int lh_compositor_self_test(void)
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x000000bb))
         goto done;
 
-    if (lh_compositor_focus(&c, back_id) != 0 ||
+    if (lh_compositor_hit_test(&c, 2, 2) != front_id ||
+        lh_compositor_focus(&c, back_id) != 0 ||
+        lh_compositor_hit_test(&c, 2, 2) != back_id ||
         c.focused_id != back_id ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x00aa0000))
