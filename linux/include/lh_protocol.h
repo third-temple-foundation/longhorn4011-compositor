@@ -11,6 +11,7 @@
 #define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
 #define LH_PROTOCOL_VERSION 1
 #define LH_PROTOCOL_MAX_CLIENTS 16
+#define LH_PROTOCOL_OUTPUT_QUEUE 32
 #define LH_PROTOCOL_EVENT_FOCUS UINT32_C(0x100)
 #define LH_PROTOCOL_MAX_SURFACE_BYTES (64u * 1024u * 1024u)
 #define LH_PROTOCOL_PATH_SIZE 108
@@ -60,6 +61,9 @@ typedef struct LhProtocolClient {
     uint32_t height;
     size_t map_size;
     const uint32_t *pixels;
+    LhProtocolMessage output[LH_PROTOCOL_OUTPUT_QUEUE];
+    size_t output_head;
+    size_t output_count;
 } LhProtocolClient;
 
 typedef struct LhProtocolServer {
