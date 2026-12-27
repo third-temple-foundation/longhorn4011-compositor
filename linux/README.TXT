@@ -51,7 +51,7 @@ INPUT PATH
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
 - resynchronize EV_KEY state through EVIOCGKEY after dropped frames
-- hotplug rescans device nodes; reconnect baseline state is not synthesized
+- hotplug rescans device nodes; reconnect key state is not synthesized
 - relative pointer coordinates; absolute pointer calibration not implemented
 
 Inspect devices:
@@ -148,20 +148,28 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - absolute pointer calibration and reconnect key-state baseline
-- start menu, window decorations and close controls
-- clipboard, text input, close requests and application lifecycle manager
+- start menu actions, window decorations and close controls
+- clipboard, text input and application lifecycle manager
 - alpha blending, blur and Plex glass effects
-- atomic KMS, page flipping, vblank scheduling, multi-output layout
-- alpha blending and GPU acceleration
-- Plex decorations, taskbar, Start menu, sidebar and wallpaper
+- atomic KMS, page flipping, vblank scheduling and multi-output layout
+- GPU acceleration
+- verified hardware operation on a physical DRM/KMS device
 
 NEXT
 ----
-1. Add window close requests and complete client lifecycle handling.
-2. Add alpha surfaces and page-flipped scanout with vblank handling.
-3. Add clipboard and text input.
-4. Add multiple outputs and display layout.
-5. Expand Plex chrome with Start menu, window controls, wallpaper and transitions.
+1. Add interactive shell actions and application close requests.
+2. Add input calibration, key-state baseline on reconnect and robust hotplug tests.
+3. Add bounded asynchronous client event delivery and protocol abuse tests.
+4. Add atomic KMS page flipping and vblank scheduling.
+5. Add multiple outputs, clipboard, text input and full Plex glass presentation.
+
+VERIFICATION BOUNDARY
+---------------------
+CI compiles with strict C11 warnings and runs software-only tests.
+CI has no physical DRM device and does not prove scanout, VT handoff,
+input hardware behavior, GPU operation or display recovery.
+A successful --run session on a real dedicated VT is required before
+claiming the compositor is hardware-qualified.
 
 LICENSE / ASSETS
 ----------------
