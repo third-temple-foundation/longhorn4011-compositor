@@ -53,6 +53,7 @@ typedef struct DrmDisplay {
     LhRect pending_damage[LH_COMPOSITOR_MAX_DAMAGE];
     size_t pending_damage_count;
     int modeset_active;
+    int restore_deferred;
 } DrmDisplay;
 
 static int copy_compositor_to_scanout_buffer(const LhCompositor *compositor,
@@ -625,7 +626,7 @@ int lh_drm_probe(const char *path)
 
 static int display_cleanup(DrmDisplay *display)
 {
-    int restored = 1;
+    int restored = display->restore_deferred ? 0 : 1;
     int cleanup_ok = 1;
     int primary_fb_removed = display->fb_id == 0;
     int back_fb_removed = display->back_fb_id == 0;
@@ -633,7 +634,7 @@ static int display_cleanup(DrmDisplay *display)
     if (display->fd < 0)
         return 0;
 
-    if (display->modeset_active) {
+    if (display->modeset_active && !display->restore_deferred) {
         if (!display->old_crtc) {
             fprintf(stderr, "CRTC_RESTORE=FAIL missing saved CRTC state\n");
             restored = 0;
@@ -1852,6 +1853,20 @@ int lh_drm_compositor_run(const char *path)
     display.modeset_active = 1;
     puts("KMS_PAGE_FLIP=DOUBLE_BUFFERED_EVENT");
 
+    /*
+     * Arm hotplug notifications before discovery. Devices created while the
+     * initial directory scan runs are either discovered immediately or leave
+     * a queued event that forces a clean rescan.
+     */
+    input_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (input_watch_fd >= 0 &&
+        inotify_add_watch(input_watch_fd, "/dev/input",
+                          IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+                          IN_MOVED_TO | IN_ATTRIB) < 0) {
+        perror("inotify_add_watch(/dev/input)");
+        close(input_watch_fd);
+        input_watch_fd = -1;
+    }
     input_count = lh_input_discover(input_devices, LH_INPUT_MAX_DEVICES);
     if (input_count < 0) {
         perror("evdev discovery");
@@ -1865,15 +1880,6 @@ int lh_drm_compositor_run(const char *path)
     }
     input.device_count = (size_t)input_count;
     desktop_refresh_keyboard_state(&input);
-    input_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (input_watch_fd >= 0 &&
-        inotify_add_watch(input_watch_fd, "/dev/input",
-                          IN_CREATE | IN_DELETE | IN_MOVED_FROM |
-                          IN_MOVED_TO | IN_ATTRIB) < 0) {
-        perror("inotify_add_watch(/dev/input)");
-        close(input_watch_fd);
-        input_watch_fd = -1;
-    }
     if (input_watch_fd < 0)
         puts("EVDEV_HOTPLUG=DISABLED");
 
@@ -2158,7 +2164,8 @@ done:
     if (scene_ready)
         lh_compositor_destroy(&compositor);
     if (!vt_active && display.modeset_active) {
-        fprintf(stderr, "DISPLAY_RESTORE=DEFERRED_VT_INACTIVE\n");
+        puts("CRTC_RESTORE=DEFERRED_VT_INACTIVE");
+        display.restore_deferred = 1;
         display.modeset_active = 0;
     }
     if (display_cleanup(&display) != 0)
