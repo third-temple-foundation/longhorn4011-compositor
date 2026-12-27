@@ -108,7 +108,8 @@ NATIVE COMPOSITOR SESSION
     ./build/lh-linux --run /dev/dri/cardN
 
 This takes over one connected DRM output and runs the native software
-scene. ESC exits, TAB switches focus, left click focuses a window, and\nleft-drag moves the main window.
+scene. ESC exits, TAB switches focus, left click focuses a window, and
+left-drag moves the main window.
 A software pointer is drawn over the scene. Run only on the active
 dedicated Linux VT after the display manager releases DRM master.
 
@@ -141,17 +142,17 @@ to the kernel.
 
 NOT IMPLEMENTED
 ---------------
-- input-state synchronization after SYN_DROPPED or reconnect
+- absolute pointer calibration and reconnect key-state baseline
+- input delivery to clients, clipboard, text input and lifecycle manager
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
-- application surface protocol and client lifecycle
 - alpha blending and GPU acceleration
 - Plex decorations, taskbar, Start menu, sidebar and wallpaper
 
 NEXT
 ----
-1. Add absolute pointer calibration and reconnect state policy.
+1. Add input delivery and focus events to local clients.
 2. Add alpha surfaces and page-flipped scanout with vblank handling.
-3. Define the application surface protocol and client lifecycle.
+3. Add client lifecycle, clipboard and text input.
 4. Add multiple outputs and display layout.
 5. Build Plex chrome, taskbar, Start menu, sidebar and wallpaper.
 
