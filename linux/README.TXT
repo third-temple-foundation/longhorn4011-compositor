@@ -77,6 +77,7 @@ SURFACES
 - clipped rectangle fill
 - clipped source-to-destination blit
 - synthetic bounds and clipping tests
+- persistent vertical XRGB wallpaper gradient; repaint survives all damage updates
 - damage rectangles with bounded queue and full-frame overflow fallback
 - compositor returns the exact rendered damage snapshot to the scanout path
 - DRM copies only damaged rows and columns into the dumb scanout buffer
@@ -135,9 +136,10 @@ The server sends focus transitions and normalized key/pointer events to
 the focused client. Application surfaces receive an opaque server-side
 titlebar and close control. Close is a cooperative request, not process
 termination. The Start menu can close the focused client and dismiss
-itself. The taskbar, sidebar and launcher use software opacity blending over
-lower scene layers. The shell still has no per-pixel alpha channel, blur
-or full Plex glass effects. Clipboard, text input and a full application
+itself. The desktop wallpaper is a compositor-owned vertical gradient and is
+reconstructed on every damaged region. The taskbar, sidebar and launcher
+use software opacity blending over lower scene layers. The shell still
+has no per-pixel alpha channel, blur or full Plex glass effects. Clipboard, text input and a full application
 lifecycle manager remain unimplemented.
 
 NATIVE COMPOSITOR SESSION

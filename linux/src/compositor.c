@@ -24,6 +24,32 @@ static LhCompositorWindow *find_window(LhCompositor *c, uint32_t id,
     return NULL;
 }
 
+static uint32_t background_pixel(const LhCompositor *c, uint32_t y)
+{
+    uint64_t denominator;
+    uint64_t numerator;
+    uint64_t inverse;
+    uint32_t top = c->background;
+    uint32_t bottom = c->background_bottom;
+    uint32_t red, green, blue;
+
+    if (!c->background_gradient || c->output.height <= 1)
+        return top;
+    denominator = c->output.height - 1;
+    numerator = y > denominator ? denominator : y;
+    inverse = denominator - numerator;
+    red = (uint32_t)((((uint64_t)((top >> 16) & 0xffu) * inverse) +
+                      ((uint64_t)((bottom >> 16) & 0xffu) * numerator) +
+                      denominator / 2) / denominator);
+    green = (uint32_t)((((uint64_t)((top >> 8) & 0xffu) * inverse) +
+                        ((uint64_t)((bottom >> 8) & 0xffu) * numerator) +
+                        denominator / 2) / denominator);
+    blue = (uint32_t)((((uint64_t)(top & 0xffu) * inverse) +
+                       ((uint64_t)(bottom & 0xffu) * numerator) +
+                       denominator / 2) / denominator);
+    return (red << 16) | (green << 8) | blue;
+}
+
 static int rect_intersects(const LhRect *a, const LhRect *b)
 {
     int64_t ar = (int64_t)a->x + a->width;
@@ -338,7 +364,23 @@ int lh_compositor_init(LhCompositor *c, uint32_t width, uint32_t height,
     if (lh_surface_init(&c->output, width, height) != 0)
         return -1;
     c->background = background & UINT32_C(0x00ffffff);
+    c->background_bottom = c->background;
     c->next_id = 1;
+    c->full_damage = 1;
+    return 0;
+}
+
+int lh_compositor_set_background_gradient(LhCompositor *c,
+                                          uint32_t top, uint32_t bottom)
+{
+    if (!c || !c->output.pixels) {
+        errno = EINVAL;
+        return -1;
+    }
+    c->background = top & UINT32_C(0x00ffffff);
+    c->background_bottom = bottom & UINT32_C(0x00ffffff);
+    c->background_gradient = 1;
+    c->damage_count = 0;
     c->full_damage = 1;
     return 0;
 }
@@ -714,8 +756,9 @@ int lh_compositor_compose_damage(LhCompositor *c,
             uint32_t *row = c->output.pixels +
                 (size_t)y * c->output.stride + (uint32_t)r->x;
             uint32_t x;
+            uint32_t color = background_pixel(c, y);
             for (x = 0; x < r->width; ++x)
-                row[x] = c->background;
+                row[x] = color;
         }
         for (j = 0; j < c->window_count; ++j)
             draw_window_region(c, &c->windows[j], r);
@@ -794,6 +837,32 @@ damage_done:
         return 1;
 damage_tests_done:
         ;
+    }
+
+    {
+        const uint32_t top = UINT32_C(0x00102030);
+        const uint32_t bottom = UINT32_C(0x00a0b0c0);
+        const uint32_t lower_middle = UINT32_C(0x00708090);
+
+        if (lh_compositor_init(&c, 4, 4, UINT32_C(0x00000000)) != 0)
+            return 1;
+        if (lh_compositor_set_background_gradient(&c, top, bottom) != 0 ||
+            lh_compositor_compose(&c) != 1 ||
+            c.output.pixels[0] != top ||
+            c.output.pixels[3 * 4] != bottom ||
+            c.output.pixels[1 * 4] != UINT32_C(0x00405060) ||
+            c.output.pixels[2 * 4] != lower_middle)
+            goto background_fail;
+        for (size_t i = 0; i < 4; ++i)
+            c.output.pixels[2 * 4 + i] = UINT32_C(0x00ffffff);
+        if (lh_compositor_damage(&c, (LhRect){1, 2, 2, 1}) != 0 ||
+            lh_compositor_compose(&c) != 1 ||
+            c.output.pixels[2 * 4] != UINT32_C(0x00ffffff) ||
+            c.output.pixels[2 * 4 + 1] != lower_middle ||
+            c.output.pixels[2 * 4 + 2] != lower_middle ||
+            c.output.pixels[2 * 4 + 3] != UINT32_C(0x00ffffff))
+            goto background_fail;
+        lh_compositor_destroy(&c);
     }
 
     stage = 1;
@@ -878,6 +947,10 @@ damage_tests_done:
         goto done;
 
     result = 0;
+background_fail:
+    lh_compositor_destroy(&c);
+    return 1;
+
 done:
     if (result)
         fprintf(stderr, "COMPOSITOR_TEST_STAGE=%d\n", stage);

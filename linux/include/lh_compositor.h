@@ -25,6 +25,8 @@ typedef struct LhCompositorWindow {
 typedef struct LhCompositor {
     LhSurface output;
     uint32_t background;
+    uint32_t background_bottom;
+    unsigned int background_gradient;
     LhCompositorWindow windows[LH_COMPOSITOR_MAX_WINDOWS];
     size_t window_count;
     uint32_t focused_id;
@@ -39,6 +41,8 @@ typedef struct LhCompositor {
 
 int lh_compositor_init(LhCompositor *compositor, uint32_t width,
                        uint32_t height, uint32_t background);
+int lh_compositor_set_background_gradient(LhCompositor *compositor,
+                                          uint32_t top, uint32_t bottom);
 void lh_compositor_destroy(LhCompositor *compositor);
 int lh_compositor_window_create(LhCompositor *compositor, int32_t x,
                                 int32_t y, uint32_t width, uint32_t height,

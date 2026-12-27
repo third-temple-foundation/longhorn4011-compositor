@@ -128,14 +128,8 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
         return -1;
     memset(shell, 0, sizeof(*shell));
 
-    for (uint32_t y = 0; y < height; ++y) {
-        uint32_t color = color_mix(UINT32_C(0x003c6683),
-                                   UINT32_C(0x000c1c2d), y, height - 1);
-        for (uint32_t x = 0; x < width; ++x)
-            compositor->output.pixels[(size_t)y *
-                                      compositor->output.stride + x] = color;
-    }
-    if (lh_compositor_damage(compositor, (LhRect){0, 0, width, height}) != 0)
+    if (lh_compositor_set_background_gradient(compositor,
+            UINT32_C(0x003c6683), UINT32_C(0x000c1c2d)) != 0)
         return -1;
 
     top_height = 32;
