@@ -31,6 +31,11 @@ jobs:
       - name: Compile and run software self-test
         run: make -C linux clean all check
 
+      - name: Compile and run GCC static analyzer
+        run: |
+          make -C linux clean all check \
+            CFLAGS="-O0 -g -std=c11 -Wall -Wextra -Wpedantic -Werror -fanalyzer"
+
       - name: Compile and run AddressSanitizer and UndefinedBehaviorSanitizer
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
