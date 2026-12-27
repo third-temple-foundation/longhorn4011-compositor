@@ -4,6 +4,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/kd.h>
+#include <linux/vt.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,11 +41,25 @@ typedef struct DrmDisplay {
 } DrmDisplay;
 
 static volatile sig_atomic_t g_stop_requested;
+static volatile sig_atomic_t g_vt_release_requested;
+static volatile sig_atomic_t g_vt_acquire_requested;
 
 static void on_signal(int signo)
 {
     (void)signo;
     g_stop_requested = 1;
+}
+
+static void on_vt_release(int signo)
+{
+    (void)signo;
+    g_vt_release_requested = 1;
+}
+
+static void on_vt_acquire(int signo)
+{
+    (void)signo;
+    g_vt_acquire_requested = 1;
 }
 
 static void print_drm_error(const char *operation, int rc)
@@ -438,6 +454,9 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
     memset(&display, 0, sizeof(display));
     memset(&pick, 0, sizeof(pick));
     memset(&action, 0, sizeof(action));
+    memset(&vt_action, 0, sizeof(vt_action));
+    memset(&old_vt_mode, 0, sizeof(old_vt_mode));
+    memset(&process_vt_mode, 0, sizeof(process_vt_mode));
     display.fd = -1;
     display.map = MAP_FAILED;
 
@@ -452,7 +471,27 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         return 1;
     }
 
+    tty_fd = open("/dev/tty", O_RDWR | O_CLOEXEC);
+    if (tty_fd < 0) {
+        perror("open controlling VT");
+        goto done;
+    }
+    {
+        const char *tty_path = ttyname(tty_fd);
+        int tty_number = 0;
+        if (!tty_path || sscanf(tty_path, "/dev/tty%d", &tty_number) != 1 ||
+            ioctl(tty_fd, VT_GETSTATE, &vt_state) != 0 ||
+            vt_state.v_active != (unsigned short)tty_number ||
+            ioctl(tty_fd, VT_GETMODE, &old_vt_mode) != 0 ||
+            ioctl(tty_fd, KDGETMODE, &old_kd_mode) != 0) {
+            fprintf(stderr, "run from the active /dev/ttyN virtual terminal\\n");
+            goto done;
+        }
+    }
+
     g_stop_requested = 0;
+    g_vt_release_requested = 0;
+    g_vt_acquire_requested = 0;
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     action.sa_flags = 0;
@@ -466,6 +505,39 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         goto done;
     }
     term_installed = 1;
+
+    vt_action.sa_handler = on_vt_release;
+    sigemptyset(&vt_action.sa_mask);
+    vt_action.sa_flags = 0;
+    if (sigaction(SIGUSR1, &vt_action, &old_usr1) != 0) {
+        perror("sigaction(SIGUSR1)");
+        goto done;
+    }
+    usr1_installed = 1;
+    vt_action.sa_handler = on_vt_acquire;
+    if (sigaction(SIGUSR2, &vt_action, &old_usr2) != 0) {
+        perror("sigaction(SIGUSR2)");
+        goto done;
+    }
+    usr2_installed = 1;
+
+    process_vt_mode = old_vt_mode;
+    process_vt_mode.mode = VT_PROCESS;
+    process_vt_mode.waitv = 0;
+    process_vt_mode.relsig = SIGUSR1;
+    process_vt_mode.acqsig = SIGUSR2;
+    process_vt_mode.frsig = 0;
+    if (ioctl(tty_fd, VT_SETMODE, &process_vt_mode) != 0) {
+        perror("VT_SETMODE(VT_PROCESS)");
+        goto done;
+    }
+    vt_ready = 1;
+    if (ioctl(tty_fd, KDSETMODE, KD_GRAPHICS) != 0) {
+        perror("KDSETMODE(KD_GRAPHICS)");
+        goto done;
+    }
+    kd_changed = 1;
+    vt_active = 1;
 
     rc = drmIsMaster(display.fd);
     if (rc != 1) {
@@ -693,7 +765,20 @@ int lh_drm_compositor_run(const char *path)
     uint32_t bar_id = 0, panel_id = 0;
     int input_count = 0;
     int scene_ready = 0;
+    int tty_fd = -1;
+    int vt_ready = 0;
+    int kd_changed = 0;
+    int vt_active = 0;
+    int old_kd_mode = KD_TEXT;
+    int usr1_installed = 0;
+    int usr2_installed = 0;
+    struct vt_mode old_vt_mode;
+    struct vt_mode process_vt_mode;
+    struct vt_stat vt_state;
     struct sigaction action;
+    struct sigaction vt_action;
+    struct sigaction old_usr1;
+    struct sigaction old_usr2;
     struct sigaction old_int;
     struct sigaction old_term;
     int int_installed = 0;
@@ -894,6 +979,49 @@ int lh_drm_compositor_run(const char *path)
         int damaged;
         int i;
 
+        if (g_vt_release_requested && vt_active) {
+            g_vt_release_requested = 0;
+            if (drmDropMaster(display.fd) != 0) {
+                perror("drmDropMaster on VT release");
+                result = 1;
+                break;
+            }
+            if (ioctl(tty_fd, VT_RELDISP, 1) != 0) {
+                perror("VT_RELDISP(release)");
+                result = 1;
+                break;
+            }
+            vt_active = 0;
+        }
+        if (g_vt_acquire_requested && !vt_active) {
+            g_vt_acquire_requested = 0;
+            if (drmSetMaster(display.fd) != 0) {
+                perror("drmSetMaster on VT acquire");
+                (void)ioctl(tty_fd, VT_RELDISP, VT_ACKACQ);
+                result = 1;
+                break;
+            }
+            if (ioctl(tty_fd, VT_RELDISP, VT_ACKACQ) != 0) {
+                perror("VT_RELDISP(acquire)");
+                (void)drmDropMaster(display.fd);
+                result = 1;
+                break;
+            }
+            rc = drmModeSetCrtc(display.fd, display.crtc_id, display.fb_id,
+                                0, 0, &display.connector_id, 1, &pick.mode);
+            if (rc != 0) {
+                print_drm_error("restore compositor after VT acquire", rc);
+                result = 1;
+                break;
+            }
+            vt_active = 1;
+        }
+        if (!vt_active) {
+            struct timespec idle = {0, 50000000L};
+            (void)nanosleep(&idle, NULL);
+            continue;
+        }
+
         for (i = 0; i < input_count; ++i)
             if (input_devices[i].fd >= 0)
                 ++active_inputs;
@@ -926,11 +1054,25 @@ done:
         lh_input_devices_close(input_devices, (size_t)input_count);
     if (scene_ready)
         lh_compositor_destroy(&compositor);
+    if (!vt_active && display.modeset_active) {
+        fprintf(stderr, "DISPLAY_RESTORE=DEFERRED_VT_INACTIVE\\n");
+        display.modeset_active = 0;
+    }
     display_cleanup(&display);
+    if (kd_changed)
+        (void)ioctl(tty_fd, KDSETMODE, old_kd_mode);
+    if (vt_ready)
+        (void)ioctl(tty_fd, VT_SETMODE, &old_vt_mode);
+    if (usr2_installed)
+        (void)sigaction(SIGUSR2, &old_usr2, NULL);
+    if (usr1_installed)
+        (void)sigaction(SIGUSR1, &old_usr1, NULL);
     if (term_installed)
         (void)sigaction(SIGTERM, &old_term, NULL);
     if (int_installed)
         (void)sigaction(SIGINT, &old_int, NULL);
+    if (tty_fd >= 0)
+        close(tty_fd);
     if (resources)
         drmModeFreeResources(resources);
     return result;
