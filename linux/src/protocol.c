@@ -24,6 +24,22 @@ static void client_init(LhProtocolClient *client)
     client->memfd = -1;
 }
 
+static void client_release(LhProtocolClient *client,
+                           LhCompositor *compositor, int close_socket)
+{
+    if (!client)
+        return;
+    if (client->window_id && compositor)
+        (void)lh_compositor_window_destroy(compositor, client->window_id);
+    if (client->pixels && client->map_size)
+        (void)munmap((void *)client->pixels, client->map_size);
+    if (client->memfd >= 0)
+        close(client->memfd);
+    if (close_socket && client->fd >= 0)
+        close(client->fd);
+    client_init(client);
+}
+
 static int client_queue_packet(LhProtocolClient *client,
                                 const LhProtocolMessage *message)
 {
