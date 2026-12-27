@@ -912,6 +912,20 @@ int lh_protocol_server_send_text(LhProtocolServer *server,
                              LH_PROTOCOL_EVENT_TEXT, codepoint, 1, 0, 0, 0);
 }
 
+int lh_protocol_server_send_text_to_window(
+    LhProtocolServer *server, LhCompositor *compositor,
+    uint32_t window_id, uint32_t codepoint)
+{
+    if (!server || !compositor || !window_id || codepoint < 0x20 ||
+        codepoint > 0x10ffff ||
+        (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+        errno = EINVAL;
+        return -1;
+    }
+    return send_window_event(server, compositor, window_id,
+                             LH_PROTOCOL_EVENT_TEXT, codepoint, 1, 0, 0, 0);
+}
+
 int lh_protocol_server_request_close(LhProtocolServer *server,
                                      LhCompositor *compositor,
                                      uint32_t window_id)

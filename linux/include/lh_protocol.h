@@ -104,6 +104,9 @@ int lh_protocol_server_request_close(LhProtocolServer *server,
 int lh_protocol_server_send_text(LhProtocolServer *server,
                                  LhCompositor *compositor,
                                  uint32_t codepoint);
+int lh_protocol_server_send_text_to_window(
+    LhProtocolServer *server, LhCompositor *compositor,
+    uint32_t window_id, uint32_t codepoint);
 int lh_protocol_self_test(void);
 int lh_protocol_queue_self_test(void);
 int lh_protocol_overflow_self_test(void);

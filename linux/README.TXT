@@ -101,7 +101,8 @@ SURFACES
 - shell taskbar, sidebar and launcher use translucent opacity values
 - shell-owned surfaces consume pointer clicks without stealing application focus
 - all evdev pointer buttons retain press/release routing across shell and application surfaces
-- application pointer releases return to the client that received the matching press, even after focus changes
+- application pointer and keyboard releases return to the client that received the matching press, even after focus changes
+- SYN_DROPPED synthesizes releases for every captured key and pointer button before resynchronizing
 - shell hits never steal focus; titlebar close consumes its matching release
 - Tab cycles visible application windows and never focuses shell-owned surfaces
 - no atomic KMS, multi-output, shell per-pixel glass material or blur

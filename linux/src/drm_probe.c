@@ -1021,6 +1021,8 @@ typedef struct DesktopInput {
     unsigned int caps_lock;
     uint8_t pointer_buttons_consumed[(KEY_MAX + 8u) / 8u];
     uint32_t pointer_button_targets[KEY_MAX + 1u];
+    uint8_t keys_consumed[(KEY_MAX + 8u) / 8u];
+    uint32_t key_targets[KEY_MAX + 1u];
 } DesktopInput;
 
 static unsigned int desktop_key_down(const DesktopInput *input,
@@ -1054,6 +1056,29 @@ static int desktop_is_shell_window(const DesktopInput *input,
          window_id == input->taskbar_window ||
          window_id == input->sidebar_window ||
          window_id == input->shell->launcher_window);
+}
+
+static int desktop_key_is_consumed(const DesktopInput *input,
+                                  uint16_t code)
+{
+    if (!input || code > KEY_MAX)
+        return 0;
+    return (input->keys_consumed[code / 8u] &
+            (uint8_t)(1u << (code % 8u))) != 0;
+}
+
+static void desktop_key_set_consumed(DesktopInput *input,
+                                     uint16_t code, int consumed)
+{
+    uint8_t mask;
+
+    if (!input || code > KEY_MAX)
+        return;
+    mask = (uint8_t)(1u << (code % 8u));
+    if (consumed)
+        input->keys_consumed[code / 8u] |= mask;
+    else
+        input->keys_consumed[code / 8u] &= (uint8_t)~mask;
 }
 
 static int desktop_button_is_consumed(const DesktopInput *input,
@@ -1118,17 +1143,27 @@ static int desktop_focus_next_application(DesktopInput *input)
 static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
-    uint32_t text_codepoint = 0;
-
     if (event->kind == LH_INPUT_SYN_DROPPED) {
         unsigned int code;
 
         desktop_refresh_keyboard_state(input);
         input->drag_id = 0;
         /*
-         * A lost evdev stream has no reliable future release event. Close
-         * every application button capture before discarding its owner.
+         * A lost evdev stream has no reliable future key/button release.
+         * Close every captured state on the client that received its press.
          */
+        for (code = 0; code <= KEY_MAX; ++code) {
+            uint32_t target = input->key_targets[code];
+            if (target) {
+                LhInputEvent release = *event;
+                release.kind = LH_INPUT_KEY;
+                release.code = (uint16_t)code;
+                release.value = 0;
+                (void)lh_protocol_server_send_input_to_window(
+                    input->protocol, input->compositor, target, &release,
+                    input->pointer_x, input->pointer_y);
+            }
+        }
         for (code = 0; code <= KEY_MAX; ++code) {
             uint32_t target = input->pointer_button_targets[code];
             if (target) {
@@ -1141,6 +1176,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                     input->pointer_x, input->pointer_y);
             }
         }
+        memset(input->keys_consumed, 0, sizeof(input->keys_consumed));
+        memset(input->key_targets, 0, sizeof(input->key_targets));
         memset(input->pointer_buttons_consumed, 0,
                sizeof(input->pointer_buttons_consumed));
         memset(input->pointer_button_targets, 0,
@@ -1152,6 +1189,15 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         return 0;
     }
     if (event->kind == LH_INPUT_KEY) {
+        uint32_t target = 0;
+
+        if (event->code > KEY_MAX)
+            return 0;
+        if (desktop_key_is_consumed(input, event->code)) {
+            if (event->value == 0)
+                desktop_key_set_consumed(input, event->code, 0);
+            return 0;
+        }
         switch (event->code) {
         case KEY_LEFTSHIFT:
         case KEY_RIGHTSHIFT:
@@ -1176,21 +1222,50 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         default:
             break;
         }
-        if ((event->value == 1 || event->value == 2) &&
-            !input->control_down && !input->alt_down && !input->meta_down)
-            text_codepoint = lh_input_key_to_unicode(
-                event->code, input->shift_down, input->caps_lock);
         if (event->value == 1 && event->code == KEY_ESC) {
+            desktop_key_set_consumed(input, event->code, 1);
+            input->key_targets[event->code] = 0;
             if (input->shell->launcher_visible)
                 (void)lh_shell_dismiss_launcher(input->compositor,
                                                 input->shell);
             else
                 g_stop_requested = 1;
             return 0;
-        } else if (event->value == 1 && event->code == KEY_TAB) {
+        }
+        if (event->value == 1 && event->code == KEY_TAB) {
+            desktop_key_set_consumed(input, event->code, 1);
+            input->key_targets[event->code] = 0;
             (void)desktop_focus_next_application(input);
             return 0;
         }
+
+        if (event->value == 1 || event->value == 2) {
+            if (!input->control_down && !input->alt_down &&
+                !input->meta_down)
+                text_codepoint = lh_input_key_to_unicode(
+                    event->code, input->shift_down, input->caps_lock);
+            target = input->key_targets[event->code];
+            if (!target && event->value == 1) {
+                target = input->compositor->focused_id;
+                input->key_targets[event->code] = target;
+            }
+        } else if (event->value == 0) {
+            target = input->key_targets[event->code];
+            input->key_targets[event->code] = 0;
+        } else {
+            return 0;
+        }
+
+        if (target) {
+            (void)lh_protocol_server_send_input_to_window(
+                input->protocol, input->compositor, target, event,
+                input->pointer_x, input->pointer_y);
+            if (text_codepoint)
+                (void)lh_protocol_server_send_text_to_window(
+                    input->protocol, input->compositor,
+                    target, text_codepoint);
+        }
+        return 0;
     } else if (event->kind == LH_INPUT_POINTER_REL ||
                event->kind == LH_INPUT_POINTER_ABS) {
         if (event->code == REL_X || event->code == ABS_X) {
@@ -1358,10 +1433,6 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                         input->compositor, event,
                                         input->pointer_x,
                                         input->pointer_y);
-    if (text_codepoint)
-        (void)lh_protocol_server_send_text(input->protocol,
-                                           input->compositor,
-                                           text_codepoint);
     return 0;
 }
 
@@ -1596,7 +1667,95 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
 
-    /* A dropped device must release capture on the old client, not only focus. */
+    /*
+     * Keyboard key-up and generated text stay with the client that received
+     * key-down, even if focus changes before the key is released.
+     */
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    {
+        LhInputEvent key;
+        memset(&key, 0, sizeof(key));
+        key.kind = LH_INPUT_KEY;
+        key.code = KEY_A;
+        key.value = 1;
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_A] != app_id ||
+            protocol.clients[0].output_count != 2 ||
+            protocol.clients[0].output[0].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[0].event_code != KEY_A ||
+            protocol.clients[0].output[0].event_value != 1 ||
+            protocol.clients[0].output[1].event_kind !=
+                LH_PROTOCOL_EVENT_TEXT ||
+            protocol.clients[0].output[1].event_code != 'a' ||
+            protocol.clients[1].output_count != 0)
+            goto done;
+        if (lh_compositor_focus(&compositor, second_app_id) != 0 ||
+            lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+            goto done;
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
+        protocol.clients[1].output_head = 0;
+        protocol.clients[1].output_count = 0;
+        key.value = 0;
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_A] != 0 ||
+            protocol.clients[0].output_count != 1 ||
+            protocol.clients[0].output[0].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[0].event_code != KEY_A ||
+            protocol.clients[0].output[0].event_value != 0 ||
+            protocol.clients[1].output_count != 0)
+            goto done;
+        if (lh_compositor_focus(&compositor, app_id) != 0 ||
+            lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+            goto done;
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
+        protocol.clients[1].output_head = 0;
+        protocol.clients[1].output_count = 0;
+
+        /* Tab is consumed as a complete press/repeat/release sequence. */
+        tab.value = 1;
+        if (desktop_input_event(&tab, &input) != 0 ||
+            compositor.focused_id != second_app_id)
+            goto done;
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
+        protocol.clients[1].output_head = 0;
+        protocol.clients[1].output_count = 0;
+        tab.value = 0;
+        if (desktop_input_event(&tab, &input) != 0 ||
+            protocol.clients[0].output_count != 0 ||
+            protocol.clients[1].output_count != 0)
+            goto done;
+        tab.value = 1;
+        if (desktop_input_event(&tab, &input) != 0 ||
+            compositor.focused_id != app_id)
+            goto done;
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
+        protocol.clients[1].output_head = 0;
+        protocol.clients[1].output_count = 0;
+        tab.value = 0;
+        if (desktop_input_event(&tab, &input) != 0 ||
+            protocol.clients[0].output_count != 0 ||
+            protocol.clients[1].output_count != 0)
+            goto done;
+    }
+
+    /* A dropped device releases keys and buttons on their original client. */
+    {
+        LhInputEvent key;
+        memset(&key, 0, sizeof(key));
+        key.kind = LH_INPUT_KEY;
+        key.code = KEY_A;
+        key.value = 1;
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_A] != app_id)
+            goto done;
+    }
     button.code = BTN_LEFT;
     button.value = 1;
     input.pointer_x = 320;
@@ -1617,12 +1776,16 @@ int lh_drm_desktop_input_self_test(void)
         dropped.kind = LH_INPUT_SYN_DROPPED;
         dropped.code = SYN_DROPPED;
         if (desktop_input_event(&dropped, &input) != 0 ||
+            input.key_targets[KEY_A] != 0 ||
             input.pointer_button_targets[BTN_LEFT] != 0 ||
-            protocol.clients[0].output_count != 1 ||
-            protocol.clients[0].output[0].event_kind !=
-                LH_INPUT_POINTER_BUTTON ||
-            protocol.clients[0].output[0].event_code != BTN_LEFT ||
+            protocol.clients[0].output_count != 2 ||
+            protocol.clients[0].output[0].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[0].event_code != KEY_A ||
             protocol.clients[0].output[0].event_value != 0 ||
+            protocol.clients[0].output[1].event_kind !=
+                LH_INPUT_POINTER_BUTTON ||
+            protocol.clients[0].output[1].event_code != BTN_LEFT ||
+            protocol.clients[0].output[1].event_value != 0 ||
             protocol.clients[1].output_count != 1 ||
             protocol.clients[1].output[0].event_kind !=
                 LH_INPUT_SYN_DROPPED)
