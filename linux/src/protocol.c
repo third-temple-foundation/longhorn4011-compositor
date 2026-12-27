@@ -63,7 +63,6 @@ static int send_reply(int fd, const LhProtocolMessage *request,
         errno = EIO;
     return -1;
 }
-
 static int remove_stale_socket(const char *path)
 {
     struct sockaddr_un address;
