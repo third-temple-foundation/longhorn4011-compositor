@@ -2025,6 +2025,12 @@ int lh_drm_compositor_run(const char *path)
                 result = 1;
                 break;
             }
+            /*
+             * VT_RELDISP has completed the ownership transfer. Mark the VT
+             * active before any operation that can fail so cleanup attempts
+             * to restore the saved CRTC while DRM master is still held.
+             */
+            vt_active = 1;
             {
                 LhRect full_damage = {
                     0, 0, compositor.output.width, compositor.output.height
@@ -2049,7 +2055,6 @@ int lh_drm_compositor_run(const char *path)
                 result = 1;
                 break;
             }
-            vt_active = 1;
         }
         if (!vt_active) {
             struct timespec idle = {0, 50000000L};

@@ -186,7 +186,9 @@ dedicated Linux VT after the display manager releases DRM master.
 
 The runtime switches the VT to process mode and KD_GRAPHICS. It drops
 DRM master on VT release, acknowledges the switch, reacquires DRM master
-on return, and restores its scanout. Normal exit restores the previous
+on return, and restores its scanout. VT ownership is recorded immediately after
+VT_ACKACQ succeeds, so a subsequent scanout-restore failure still runs CRTC
+restoration while DRM master is held. Normal exit restores the previous
 CRTC and terminal modes. If the process exits while its VT is inactive,
 framebuffer and dumb-buffer teardown is deferred to DRM fd close rather than
 issuing RMFB without DRM master. If DRM master cannot be reacquired, display
