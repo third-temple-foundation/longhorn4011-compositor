@@ -1190,6 +1190,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     }
     if (event->kind == LH_INPUT_KEY) {
         uint32_t target = 0;
+        uint32_t text_codepoint = 0;
 
         if (event->code > KEY_MAX)
             return 0;
@@ -1515,10 +1516,30 @@ int lh_drm_desktop_input_self_test(void)
         compositor.focused_id != second_app_id ||
         desktop_is_shell_window(&input, compositor.focused_id))
         goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    tab.value = 0;
+    if (desktop_input_event(&tab, &input) != 0 ||
+        protocol.clients[0].output_count != 0 ||
+        protocol.clients[1].output_count != 0)
+        goto done;
+    tab.value = 1;
     if (desktop_input_event(&tab, &input) != 0 ||
         compositor.focused_id != app_id ||
         protocol.focused_window_id != app_id)
         goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    tab.value = 0;
+    if (desktop_input_event(&tab, &input) != 0 ||
+        protocol.clients[0].output_count != 0 ||
+        protocol.clients[1].output_count != 0)
+        goto done;
+    tab.value = 1;
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
     protocol.clients[1].output_head = 0;
@@ -1716,33 +1737,7 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[1].output_head = 0;
         protocol.clients[1].output_count = 0;
 
-        /* Tab is consumed as a complete press/repeat/release sequence. */
-        tab.value = 1;
-        if (desktop_input_event(&tab, &input) != 0 ||
-            compositor.focused_id != second_app_id)
-            goto done;
-        protocol.clients[0].output_head = 0;
-        protocol.clients[0].output_count = 0;
-        protocol.clients[1].output_head = 0;
-        protocol.clients[1].output_count = 0;
-        tab.value = 0;
-        if (desktop_input_event(&tab, &input) != 0 ||
-            protocol.clients[0].output_count != 0 ||
-            protocol.clients[1].output_count != 0)
-            goto done;
-        tab.value = 1;
-        if (desktop_input_event(&tab, &input) != 0 ||
-            compositor.focused_id != app_id)
-            goto done;
-        protocol.clients[0].output_head = 0;
-        protocol.clients[0].output_count = 0;
-        protocol.clients[1].output_head = 0;
-        protocol.clients[1].output_count = 0;
-        tab.value = 0;
-        if (desktop_input_event(&tab, &input) != 0 ||
-            protocol.clients[0].output_count != 0 ||
-            protocol.clients[1].output_count != 0)
-            goto done;
+
     }
 
     /* A dropped device releases keys and buttons on their original client. */
