@@ -81,7 +81,7 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
     for (i = 0; i < c->window_count; ++i) {
         const LhCompositorWindow *window = &c->windows[i];
         if (window->visible && window->backdrop_blur_radius &&
-            window->opacity < UINT8_MAX &&
+            window->opacity > 0 && window->opacity < UINT8_MAX &&
             window->pixel_format == LH_PIXEL_FORMAT_XRGB32) {
             c->damage_count = 0;
             c->full_damage = 1;
@@ -1331,7 +1331,9 @@ done:
                 LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
             !full || damage[0].x != 0 || damage[0].y != 0 ||
             damage[0].width != 5 || damage[0].height != 5 ||
-            c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e))
+            c.output.pixels[1 * 5 + 1] != UINT32_C(0x000e0e8e) ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e) ||
+            c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
             goto blur_fail;
 
         if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
