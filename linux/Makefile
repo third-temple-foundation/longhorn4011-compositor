@@ -10,7 +10,7 @@ endif
 
 BUILD := build
 TARGET := $(BUILD)/lh-linux
-SOURCES := src/main.c src/drm_probe.c src/input.c src/surface.c src/compositor.c
+SOURCES := src/main.c src/drm_probe.c src/input.c src/surface.c src/compositor.c src/protocol.c
 OBJECTS := $(SOURCES:src/%.c=$(BUILD)/%.o)
 HEADERS := $(wildcard include/*.h)
 
