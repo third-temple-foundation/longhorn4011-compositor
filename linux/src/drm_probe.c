@@ -693,6 +693,7 @@ done:
 typedef struct DesktopInput {
     LhCompositor *compositor;
     LhProtocolServer *protocol;
+    LhShell *shell;
     uint32_t primary_window;
     uint32_t bar_window;
     uint32_t taskbar_window;
@@ -718,13 +719,14 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     }
     if (event->kind == LH_INPUT_KEY && event->value == 1) {
         if (event->code == KEY_ESC) {
-            g_stop_requested = 1;
+            if (input->shell->launcher_visible)
+                (void)lh_shell_dismiss_launcher(input->compositor,
+                                                input->shell);
+            else
+                g_stop_requested = 1;
             return 0;
         } else if (event->code == KEY_TAB) {
-            uint32_t next = input->compositor->focused_id ==
-                            input->primary_window
-                ? input->bar_window : input->primary_window;
-            (void)lh_compositor_focus(input->compositor, next);
+            (void)lh_compositor_focus_next(input->compositor);
             (void)lh_protocol_server_sync_focus(input->protocol,
                                                 input->compositor);
             return 0;
@@ -774,27 +776,74 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                event->code == BTN_LEFT) {
         if (event->value == 1) {
             uint32_t id;
+            int action = lh_shell_pointer_action(input->compositor,
+                input->shell, input->pointer_x, input->pointer_y);
             input->drag_id = 0;
+            if (action == LH_SHELL_ACTION_CONSUMED)
+                return 0;
+            if (action == LH_SHELL_ACTION_CLOSE_FOCUSED) {
+                (void)lh_protocol_server_request_close(input->protocol,
+                    input->compositor, input->compositor->focused_id);
+                return 0;
+            }
             id = lh_compositor_hit_test(input->compositor,
-                                                 input->pointer_x,
-                                                 input->pointer_y);
+                                        input->pointer_x,
+                                        input->pointer_y);
             if (id) {
+                int32_t x, y;
+                uint32_t width, height;
                 (void)lh_compositor_focus(input->compositor, id);
-                if (id != input->bar_window && id != input->taskbar_window &&
-                    id != input->sidebar_window) {
-                    int32_t x, y;
-                    if (lh_compositor_window_get_geometry(
-                            input->compositor, id, &x, &y, NULL, NULL) == 0) {
-                        input->drag_id = id;
-                        input->drag_offset_x = input->pointer_x - x;
-                        input->drag_offset_y = input->pointer_y - y;
+                if (id != input->primary_window &&
+                    id != input->bar_window &&
+                    id != input->taskbar_window &&
+                    id != input->sidebar_window &&
+                    id != input->shell->launcher_window &&
+                    lh_compositor_window_get_geometry(
+                        input->compositor, id, &x, &y,
+                        &width, &height) == 0) {
+                    int64_t title_top = (int64_t)y -
+                                        LH_COMPOSITOR_TITLEBAR_HEIGHT;
+                    int64_t close_left = (int64_t)x + width - 20;
+                    int64_t close_top = (int64_t)y - 19;
+                    if (input->pointer_y >= title_top &&
+                        input->pointer_y < y) {
+                        if ((int64_t)input->pointer_x >= close_left &&
+                            (int64_t)input->pointer_x < (int64_t)x + width - 4 &&
+                            (int64_t)input->pointer_y >= close_top &&
+                            input->pointer_y < y - 4) {
+                            (void)lh_protocol_server_request_close(
+                                input->protocol, input->compositor, id);
+                            return 0;
+                        }
+                        {
+                            int64_t offset_x = (int64_t)input->pointer_x - x;
+                            int64_t offset_y = (int64_t)input->pointer_y - y;
+                            if (offset_x < INT32_MIN) offset_x = INT32_MIN;
+                            if (offset_x > INT32_MAX) offset_x = INT32_MAX;
+                            if (offset_y < INT32_MIN) offset_y = INT32_MIN;
+                            if (offset_y > INT32_MAX) offset_y = INT32_MAX;
+                            input->drag_id = id;
+                            input->drag_offset_x = (int32_t)offset_x;
+                            input->drag_offset_y = (int32_t)offset_y;
+                        }
+                        return 0;
                     }
                 }
             }
         } else if (event->value == 0) {
-            input->drag_id = 0;
+            if (input->drag_id) {
+                input->drag_id = 0;
+                return 0;
+            }
         }
+        (void)lh_protocol_server_send_input(input->protocol,
+                                            input->compositor, event,
+                                            input->pointer_x,
+                                            input->pointer_y);
+        return 0;
     }
+    if (event->kind == LH_INPUT_POINTER_REL && input->drag_id)
+        return 0;
     (void)lh_protocol_server_send_input(input->protocol,
                                         input->compositor, event,
                                         input->pointer_x,
@@ -1087,6 +1136,7 @@ int lh_drm_compositor_run(const char *path)
     }
     input.compositor = &compositor;
     input.protocol = &protocol_server;
+    input.shell = &shell;
     input.primary_window = shell.main_window;
     input.bar_window = shell.topbar_window;
     input.taskbar_window = shell.taskbar_window;

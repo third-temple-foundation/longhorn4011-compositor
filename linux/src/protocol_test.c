@@ -13,12 +13,6 @@
 #include <time.h>
 #include <unistd.h>
 
-static void child_pause(void)
-{
-    struct timespec delay = {0, 50000000L};
-    (void)nanosleep(&delay, NULL);
-}
-
 static void protocol_test_child(void)
 {
     LhClient client;
@@ -30,6 +24,8 @@ static void protocol_test_child(void)
         _exit(10);
     if (lh_client_window_create(&client, 2, 3, 8, 6) != 0)
         _exit(11);
+    if (lh_client_set_title(&client, "Protocol Self Test") != 0)
+        _exit(19);
 
     seals = fcntl(client.memfd, F_GET_SEALS);
     if (seals < 0 ||
@@ -55,10 +51,11 @@ static void protocol_test_child(void)
         _exit(16);
     if (lh_client_move(&client, 4, 5) != 0)
         _exit(17);
-
-    child_pause();
-    if (lh_client_window_destroy(&client) != 0)
+    if (lh_client_poll_event(&client, &event, 1500) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_CLOSE || event.value != 1)
         _exit(18);
+    if (lh_client_window_destroy(&client) != 0)
+        _exit(20);
     lh_client_close(&client);
     _exit(0);
 }
@@ -78,6 +75,8 @@ int lh_protocol_self_test(void)
     int saw_present = 0;
     int saw_move = 0;
     int sent_input = 0;
+    int sent_close = 0;
+    int saw_title = 0;
     int result = 1;
     unsigned int attempt;
 
@@ -127,9 +126,19 @@ int lh_protocol_self_test(void)
                                                   &height) == 0) {
                 if (x == 2 && y == 3 && width == 8 && height == 6)
                     saw_create = 1;
-                if (x == 4 && y == 5)
+                if (x == 4 && y == 5) {
                     saw_move = 1;
+                    if (!sent_close) {
+                        if (lh_protocol_server_request_close(
+                                &server, &compositor, id) != 0)
+                            goto done;
+                        sent_close = 1;
+                    }
+                }
             }
+            if (strcmp(compositor.windows[0].title,
+                       "Protocol Self Test") == 0)
+                saw_title = 1;
             if (surface && surface->pixels[0] == UINT32_C(0x00123456)) {
                 LhInputEvent event = {
                     .kind = LH_INPUT_KEY,
@@ -168,7 +177,7 @@ int lh_protocol_self_test(void)
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
         !saw_create || !saw_present || !saw_move || !sent_input ||
-        compositor.window_count != 0)
+        !sent_close || !saw_title || compositor.window_count != 0)
         goto done;
 
     lh_protocol_server_close(&server, &compositor);

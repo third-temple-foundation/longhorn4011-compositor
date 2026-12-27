@@ -459,6 +459,7 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
     uint32_t y;
 
     if (client->window_id || memfd < 0 ||
+        !memchr(message->title, '\0', sizeof(message->title)) ||
         !message->width || !message->height ||
         message->width > compositor->output.width ||
         message->height > compositor->output.height) {
@@ -513,6 +514,14 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
         return -1;
     }
 
+    if (lh_compositor_window_set_title(compositor, id,
+            message->title[0] ? message->title : "Application") != 0) {
+        int saved = errno;
+        (void)lh_compositor_window_destroy(compositor, id);
+        (void)munmap(mapping, (size_t)bytes);
+        errno = saved;
+        return -1;
+    }
     (void)lh_compositor_focus(compositor, id);
     client->memfd = memfd;
     client->pixels = mapping;
@@ -601,6 +610,16 @@ static int handle_client_message(LhProtocolClient *client,
                 lh_compositor_window_move(compositor, client->window_id,
                                           message.x, message.y) != 0)
                 status = -EINVAL;
+        } else if (message.type == LH_PROTOCOL_TITLE) {
+            if (!client->window_id ||
+                message.window_id != client->window_id ||
+                !memchr(message.title, '\0', sizeof(message.title))) {
+                status = -EINVAL;
+            } else if (lh_compositor_window_set_title(
+                           compositor, client->window_id,
+                           message.title) != 0) {
+                status = -errno;
+            }
         } else if (message.type == LH_PROTOCOL_DESTROY) {
             if (!client->window_id ||
                 message.window_id != client->window_id) {
@@ -708,6 +727,22 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
                              (uint32_t)event->kind, event->code,
                              event->value, event->time_us,
                              pointer_x, pointer_y);
+}
+
+int lh_protocol_server_request_close(LhProtocolServer *server,
+                                     LhCompositor *compositor,
+                                     uint32_t window_id)
+{
+    if (!server || !compositor || !window_id) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client_for_window(server, window_id)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return send_window_event(server, compositor, window_id,
+                             LH_PROTOCOL_EVENT_CLOSE, 0, 1, 0, 0, 0);
 }
 
 int lh_protocol_server_dispatch(LhProtocolServer *server,

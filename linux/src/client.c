@@ -527,6 +527,7 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
     message.y = y;
     message.width = width;
     message.height = height;
+    (void)snprintf(message.title, sizeof(message.title), "%s", "Application");
     if (transact(client, &message, memfd) != 0) {
         int saved = errno;
         (void)munmap(mapping, (size_t)bytes);
@@ -561,6 +562,30 @@ int lh_client_present(LhClient *client, LhRect damage)
     message.type = LH_PROTOCOL_PRESENT;
     message.window_id = client->window_id;
     message.damage = damage;
+    return transact(client, &message, -1);
+}
+
+int lh_client_set_title(LhClient *client, const char *title)
+{
+    LhProtocolMessage message;
+    size_t length = 0;
+
+    if (!client || !client->window_id || !title) {
+        errno = EINVAL;
+        return -1;
+    }
+    while (title[length] && length < sizeof(message.title))
+        ++length;
+    if (length == sizeof(message.title)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_TITLE;
+    message.window_id = client->window_id;
+    memcpy(message.title, title, length + 1);
     return transact(client, &message, -1);
 }
 

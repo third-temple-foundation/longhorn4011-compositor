@@ -8,8 +8,6 @@ int main(void)
 {
     LhClient client;
     uint32_t x, y;
-    int ch;
-
     if (lh_client_connect(&client) != 0) {
         perror("connect to Longhorn compositor");
         return 1;
@@ -31,6 +29,12 @@ int main(void)
         }
     }
 
+    if (lh_client_set_title(&client, "Longhorn Surface Demo") != 0) {
+        perror("set demo title");
+        lh_client_close(&client);
+        return 1;
+    }
+
     if (lh_client_present(&client,
                           (LhRect){0, 0, client.width, client.height}) != 0) {
         perror("present demo surface");
@@ -39,10 +43,18 @@ int main(void)
     }
 
     printf("LH_DEMO_WINDOW=%u\n", client.window_id);
-    puts("press ENTER to close the native application window");
-    do {
-        ch = getchar();
-    } while (ch != '\n' && ch != EOF);
+    puts("close the application from its titlebar to send a close request");
+    for (;;) {
+        LhProtocolEvent event;
+        int received = lh_client_poll_event(&client, &event, 500);
+        if (received < 0) {
+            perror("poll compositor event");
+            lh_client_close(&client);
+            return 1;
+        }
+        if (received == 1 && event.kind == LH_PROTOCOL_EVENT_CLOSE)
+            break;
+    }
 
     if (lh_client_window_destroy(&client) != 0) {
         perror("destroy demo surface");

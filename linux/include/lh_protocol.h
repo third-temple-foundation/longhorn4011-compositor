@@ -9,7 +9,9 @@
 #include <sys/types.h>
 
 #define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
-#define LH_PROTOCOL_VERSION 1
+#define LH_PROTOCOL_VERSION 2
+#define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
+#define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
 #define LH_PROTOCOL_MAX_CLIENTS 16
 #define LH_PROTOCOL_OUTPUT_QUEUE 32
 #define LH_PROTOCOL_EVENT_FOCUS UINT32_C(0x100)
@@ -21,7 +23,8 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_PRESENT = 2,
     LH_PROTOCOL_MOVE = 3,
     LH_PROTOCOL_DESTROY = 4,
-    LH_PROTOCOL_EVENT = 5
+    LH_PROTOCOL_EVENT = 5,
+    LH_PROTOCOL_TITLE = 6
 } LhProtocolType;
 
 typedef struct LhProtocolMessage {
@@ -41,6 +44,7 @@ typedef struct LhProtocolMessage {
     int64_t event_time_us;
     int32_t pointer_x;
     int32_t pointer_y;
+    char title[LH_PROTOCOL_TITLE_SIZE];
 } LhProtocolMessage;
 
 typedef struct LhProtocolEvent {
@@ -84,6 +88,9 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
                                   LhCompositor *compositor,
                                   const LhInputEvent *event,
                                   int32_t pointer_x, int32_t pointer_y);
+int lh_protocol_server_request_close(LhProtocolServer *server,
+                                     LhCompositor *compositor,
+                                     uint32_t window_id);
 int lh_protocol_self_test(void);
 int lh_protocol_queue_self_test(void);
 void lh_protocol_server_close(LhProtocolServer *server,

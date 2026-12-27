@@ -232,8 +232,93 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
          UINT32_C(0x003e5b70));
     (void)lh_compositor_window_damage(compositor, shell->main_window,
                                       (LhRect){0, 0, main_width, main_height});
+
+    shell->launcher_x = 12;
+    shell->launcher_y = (int32_t)(height - task_height - 148);
+    shell->launcher_width = 250;
+    shell->launcher_height = 148;
+    if (create_surface(compositor, shell->launcher_x, shell->launcher_y,
+                       shell->launcher_width, shell->launcher_height,
+                       &shell->launcher_window, &surface) != 0)
+        return -1;
+    gradient(surface, (LhRect){0, 0, shell->launcher_width,
+                               shell->launcher_height},
+             UINT32_C(0x00e6edf2), UINT32_C(0x008ca1b0));
+    gradient(surface, (LhRect){0, 0, shell->launcher_width, 30},
+             UINT32_C(0x005b8fb1), UINT32_C(0x001d3a52));
+    (void)lh_surface_fill(surface,
+                          (LhRect){0, 29, shell->launcher_width, 1},
+                          UINT32_C(0x00c9e8f6));
+    text(surface, 12, 11, "START MENU", UINT32_C(0x00ffffff));
+    text(surface, 16, 52, "CLOSE ACTIVE APP", UINT32_C(0x00243d50));
+    (void)lh_surface_fill(surface,
+                          (LhRect){12, 70, shell->launcher_width - 24, 1},
+                          UINT32_C(0x007b929f));
+    text(surface, 16, 102, "DISMISS MENU", UINT32_C(0x00243d50));
+    (void)lh_compositor_window_damage(compositor, shell->launcher_window,
+        (LhRect){0, 0, shell->launcher_width, shell->launcher_height});
+    if (lh_compositor_window_set_visible(compositor,
+                                         shell->launcher_window, 0) != 0)
+        return -1;
+    shell->launcher_visible = 0;
+
     (void)lh_compositor_focus(compositor, shell->main_window);
     return 0;
+}
+
+int lh_shell_dismiss_launcher(LhCompositor *compositor, LhShell *shell)
+{
+    if (!compositor || !shell || !shell->launcher_window)
+        return -1;
+    if (shell->launcher_visible &&
+        lh_compositor_window_set_visible(compositor,
+                                         shell->launcher_window, 0) != 0)
+        return -1;
+    shell->launcher_visible = 0;
+    return 0;
+}
+
+int lh_shell_pointer_action(LhCompositor *compositor, LhShell *shell,
+                            int32_t x, int32_t y)
+{
+    int64_t taskbar_y;
+    int64_t menu_right, menu_bottom;
+
+    if (!compositor || !shell || !shell->launcher_window)
+        return LH_SHELL_ACTION_NONE;
+    taskbar_y = (int64_t)compositor->output.height - 44;
+    if (x >= 12 && x < 104 && y >= taskbar_y + 7 && y < taskbar_y + 37) {
+        if (shell->launcher_visible) {
+            (void)lh_shell_dismiss_launcher(compositor, shell);
+        } else {
+            if (lh_compositor_window_set_visible(compositor,
+                    shell->launcher_window, 1) != 0)
+                return LH_SHELL_ACTION_CONSUMED;
+            (void)lh_compositor_window_raise(compositor,
+                                             shell->launcher_window);
+            shell->launcher_visible = 1;
+        }
+        return LH_SHELL_ACTION_CONSUMED;
+    }
+    if (!shell->launcher_visible)
+        return LH_SHELL_ACTION_NONE;
+
+    menu_right = (int64_t)shell->launcher_x + shell->launcher_width;
+    menu_bottom = (int64_t)shell->launcher_y + shell->launcher_height;
+    if (x >= shell->launcher_x && (int64_t)x < menu_right &&
+        y >= shell->launcher_y && (int64_t)y < menu_bottom) {
+        if (y >= shell->launcher_y + 44 && y < shell->launcher_y + 86) {
+            (void)lh_shell_dismiss_launcher(compositor, shell);
+            return LH_SHELL_ACTION_CLOSE_FOCUSED;
+        }
+        if (y >= shell->launcher_y + 94 && y < shell->launcher_y + 132) {
+            (void)lh_shell_dismiss_launcher(compositor, shell);
+            return LH_SHELL_ACTION_CONSUMED;
+        }
+        return LH_SHELL_ACTION_CONSUMED;
+    }
+    (void)lh_shell_dismiss_launcher(compositor, shell);
+    return LH_SHELL_ACTION_NONE;
 }
 
 int lh_shell_self_test(void)
@@ -249,7 +334,7 @@ int lh_shell_self_test(void)
                            UINT32_C(0x00000000)) != 0)
         goto done;
     if (lh_shell_create(&compositor, &shell) != 0 ||
-        compositor.window_count != 4 ||
+        compositor.window_count != 5 ||
         compositor.focused_id != shell.main_window)
         goto done;
     if (lh_compositor_window_get_geometry(&compositor, shell.topbar_window,
@@ -265,6 +350,21 @@ int lh_shell_self_test(void)
         goto done;
     if (lh_compositor_compose(&compositor) < 1 ||
         compositor.output.pixels[0] == UINT32_C(0x00000000))
+        goto done;
+    if (lh_shell_pointer_action(&compositor, &shell, 20, 450) !=
+            LH_SHELL_ACTION_CONSUMED ||
+        !shell.launcher_visible)
+        goto done;
+    if (lh_shell_pointer_action(&compositor, &shell, 20,
+                                shell.launcher_y + 56) !=
+            LH_SHELL_ACTION_CLOSE_FOCUSED ||
+        shell.launcher_visible)
+        goto done;
+    if (lh_shell_pointer_action(&compositor, &shell, 20, 450) !=
+            LH_SHELL_ACTION_CONSUMED ||
+        !shell.launcher_visible ||
+        lh_shell_dismiss_launcher(&compositor, &shell) != 0 ||
+        shell.launcher_visible)
         goto done;
     result = 0;
 

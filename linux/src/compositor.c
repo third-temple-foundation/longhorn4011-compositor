@@ -1,5 +1,6 @@
 #include "lh_compositor.h"
 
+#include <ctype.h>
 #include <errno.h>
 
 #include <limits.h>
@@ -58,7 +59,8 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
     r.width = (uint32_t)(right - x);
     r.height = (uint32_t)(bottom - y);
 
-    for (i = 0; i < c->damage_count; ++i) {
+    i = 0;
+    while (i < c->damage_count) {
         LhRect *old = &c->damage[i];
         if (rect_intersects(old, &r)) {
             int64_t left = old->x < r.x ? old->x : r.x;
@@ -70,12 +72,18 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
             int64_t merged_right = old_right > new_right ? old_right : new_right;
             int64_t merged_bottom = old_bottom > new_bottom ? old_bottom : new_bottom;
 
-            old->x = (int32_t)left;
-            old->y = (int32_t)top;
-            old->width = (uint32_t)(merged_right - left);
-            old->height = (uint32_t)(merged_bottom - top);
-            return;
+            r.x = (int32_t)left;
+            r.y = (int32_t)top;
+            r.width = (uint32_t)(merged_right - left);
+            r.height = (uint32_t)(merged_bottom - top);
+            if (i + 1 < c->damage_count)
+                memmove(&c->damage[i], &c->damage[i + 1],
+                        (c->damage_count - i - 1) * sizeof(c->damage[0]));
+            --c->damage_count;
+            i = 0;
+            continue;
         }
+        ++i;
     }
 
     if (c->damage_count == LH_COMPOSITOR_MAX_DAMAGE) {
@@ -84,6 +92,148 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
         return;
     }
     c->damage[c->damage_count++] = r;
+}
+
+static void damage_window_bounds(LhCompositor *c,
+                                 const LhCompositorWindow *w)
+{
+    uint64_t height;
+
+    if (!c || !w)
+        return;
+    height = w->surface.height;
+    if (w->decorated) {
+        damage_bounds(c, w->x,
+                      (int64_t)w->y - LH_COMPOSITOR_TITLEBAR_HEIGHT,
+                      w->surface.width,
+                      height + LH_COMPOSITOR_TITLEBAR_HEIGHT);
+    } else {
+        damage_bounds(c, w->x, w->y, w->surface.width, height);
+    }
+}
+
+static const uint8_t window_font[36][7] = {
+    {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
+    {14,17,16,16,16,17,14}, {30,17,17,17,17,17,30},
+    {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+    {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17},
+    {14,4,4,4,4,4,14}, {7,2,2,2,18,18,12},
+    {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+    {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17},
+    {14,17,17,17,17,17,14}, {30,17,17,30,16,16,16},
+    {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+    {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
+    {17,17,17,17,17,17,14}, {17,17,17,17,17,10,4},
+    {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+    {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
+    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14},
+    {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30},
+    {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+    {14,16,16,30,17,17,14}, {31,1,2,4,8,8,8},
+    {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14}
+};
+
+static int window_glyph_index(char ch)
+{
+    ch = (char)toupper((unsigned char)ch);
+    if (ch >= 'A' && ch <= 'Z')
+        return ch - 'A';
+    if (ch >= '0' && ch <= '9')
+        return 26 + ch - '0';
+    return -1;
+}
+
+static void draw_titlebar_pixel(LhCompositor *c, const LhRect *damage,
+                                int64_t x, int64_t y, uint32_t color)
+{
+    if (x >= damage->x && x < (int64_t)damage->x + damage->width &&
+        y >= damage->y && y < (int64_t)damage->y + damage->height &&
+        x >= 0 && y >= 0 && x < c->output.width && y < c->output.height)
+        c->output.pixels[(size_t)y * c->output.stride + (size_t)x] = color;
+}
+
+static void draw_titlebar(LhCompositor *c, const LhCompositorWindow *w,
+                          const LhRect *damage)
+{
+    int64_t frame_top, frame_bottom, frame_right;
+    int64_t left, top, right, bottom, y;
+    unsigned int active;
+
+    if (!w->decorated || !w->visible)
+        return;
+    frame_top = (int64_t)w->y - LH_COMPOSITOR_TITLEBAR_HEIGHT;
+    frame_bottom = w->y;
+    frame_right = (int64_t)w->x + w->surface.width;
+    left = w->x > damage->x ? w->x : damage->x;
+    top = frame_top > damage->y ? frame_top : damage->y;
+    right = frame_right < (int64_t)damage->x + damage->width
+        ? frame_right : (int64_t)damage->x + damage->width;
+    bottom = frame_bottom < (int64_t)damage->y + damage->height
+        ? frame_bottom : (int64_t)damage->y + damage->height;
+    if (left >= right || top >= bottom)
+        return;
+
+    active = c->focused_id == w->id;
+    for (y = top; y < bottom; ++y) {
+        uint32_t step = (uint32_t)(y - frame_top);
+        uint32_t red = active ? 57u - step * 15u / 24u
+                              : 91u - step * 24u / 24u;
+        uint32_t green = active ? 112u - step * 31u / 24u
+                                : 109u - step * 28u / 24u;
+        uint32_t blue = active ? 148u - step * 38u / 24u
+                               : 119u - step * 29u / 24u;
+        uint32_t color = (red << 16) | (green << 8) | blue;
+        int64_t x;
+        for (x = left; x < right; ++x)
+            draw_titlebar_pixel(c, damage, x, y, color);
+    }
+
+    for (int64_t x = w->x; x < frame_right; ++x) {
+        draw_titlebar_pixel(c, damage, x, frame_top,
+                            UINT32_C(0x00c5e8f7));
+        draw_titlebar_pixel(c, damage, x, frame_bottom - 1,
+                            UINT32_C(0x00132635));
+    }
+
+    {
+        int64_t text_x = (int64_t)w->x + 8;
+        int64_t text_y = frame_top + 8;
+        int64_t text_limit = frame_right - 28;
+        for (size_t i = 0; w->title[i] && text_x + 5 <= text_limit; ++i) {
+            int index = window_glyph_index(w->title[i]);
+            if (index >= 0) {
+                for (unsigned int row = 0; row < 7; ++row) {
+                    for (unsigned int column = 0; column < 5; ++column) {
+                        if (window_font[index][row] &
+                            (uint8_t)(1u << (4u - column))) {
+                            draw_titlebar_pixel(c, damage,
+                                text_x + column, text_y + row,
+                                UINT32_C(0x00ffffff));
+                        }
+                    }
+                }
+            }
+            text_x += 6;
+        }
+    }
+
+    {
+        int64_t bx = frame_right - 20;
+        int64_t by = frame_top + 5;
+        for (int64_t py = 0; py < 14; ++py) {
+            for (int64_t px = 0; px < 14; ++px) {
+                uint32_t color = (px == 0 || py == 0 || px == 13 || py == 13)
+                    ? UINT32_C(0x00f0b2a9) : UINT32_C(0x007d3028);
+                draw_titlebar_pixel(c, damage, bx + px, by + py, color);
+            }
+        }
+        for (int64_t i = 0; i < 6; ++i) {
+            draw_titlebar_pixel(c, damage, bx + 4 + i, by + 4 + i,
+                                UINT32_C(0x00ffffff));
+            draw_titlebar_pixel(c, damage, bx + 9 - i, by + 4 + i,
+                                UINT32_C(0x00ffffff));
+        }
+    }
 }
 
 static void draw_cursor_region(LhCompositor *c, const LhRect *damage)
@@ -138,7 +288,10 @@ static void draw_window_region(LhCompositor *c,
     int64_t bottom = wb < db ? wb : db;
     int64_t y;
 
-    if (!w->visible || left >= right || top >= bottom)
+    if (!w->visible)
+        return;
+    draw_titlebar(c, w, damage);
+    if (left >= right || top >= bottom)
         return;
 
     for (y = top; y < bottom; ++y) {
@@ -226,7 +379,7 @@ int lh_compositor_window_destroy(LhCompositor *c, uint32_t id)
 
     if (!w)
         return -1;
-    damage_bounds(c, w->x, w->y, w->surface.width, w->surface.height);
+    damage_window_bounds(c, w);
     lh_surface_destroy(&w->surface);
     if (c->focused_id == id)
         c->focused_id = 0;
@@ -235,6 +388,15 @@ int lh_compositor_window_destroy(LhCompositor *c, uint32_t id)
                 (c->window_count - index - 1) * sizeof(c->windows[0]));
     --c->window_count;
     memset(&c->windows[c->window_count], 0, sizeof(c->windows[0]));
+    if (!c->focused_id) {
+        for (size_t i = c->window_count; i > 0; --i) {
+            if (c->windows[i - 1].visible) {
+                c->focused_id = c->windows[i - 1].id;
+                damage_window_bounds(c, &c->windows[i - 1]);
+                break;
+            }
+        }
+    }
     return 0;
 }
 
@@ -245,10 +407,10 @@ int lh_compositor_window_move(LhCompositor *c, uint32_t id,
 
     if (!w)
         return -1;
-    damage_bounds(c, w->x, w->y, w->surface.width, w->surface.height);
+    damage_window_bounds(c, w);
     w->x = x;
     w->y = y;
-    damage_bounds(c, w->x, w->y, w->surface.width, w->surface.height);
+    damage_window_bounds(c, w);
     return 0;
 }
 
@@ -260,8 +422,18 @@ int lh_compositor_window_set_visible(LhCompositor *c, uint32_t id, int visible)
     if (!w)
         return -1;
     if (w->visible != next) {
-        damage_bounds(c, w->x, w->y, w->surface.width, w->surface.height);
+        damage_window_bounds(c, w);
         w->visible = next;
+        if (!next && c->focused_id == id) {
+            c->focused_id = 0;
+            for (size_t i = c->window_count; i > 0; --i) {
+                if (c->windows[i - 1].visible) {
+                    c->focused_id = c->windows[i - 1].id;
+                    damage_window_bounds(c, &c->windows[i - 1]);
+                    break;
+                }
+            }
+        }
     }
     return 0;
 }
@@ -276,7 +448,7 @@ int lh_compositor_window_raise(LhCompositor *c, uint32_t id)
         return -1;
     if (index + 1 == c->window_count)
         return 0;
-    damage_bounds(c, w->x, w->y, w->surface.width, w->surface.height);
+    damage_window_bounds(c, w);
     saved = *w;
     memmove(&c->windows[index], &c->windows[index + 1],
             (c->window_count - index - 1) * sizeof(c->windows[0]));
@@ -286,11 +458,65 @@ int lh_compositor_window_raise(LhCompositor *c, uint32_t id)
 
 int lh_compositor_focus(LhCompositor *c, uint32_t id)
 {
-    if (!find_window(c, id, NULL))
+    LhCompositorWindow *next = find_window(c, id, NULL);
+    LhCompositorWindow *old;
+
+    if (!next || !next->visible)
         return -1;
+    old = find_window(c, c->focused_id, NULL);
+    if (old && old != next)
+        damage_window_bounds(c, old);
     if (lh_compositor_window_raise(c, id) != 0)
         return -1;
+    next = find_window(c, id, NULL);
+    if (!next)
+        return -1;
     c->focused_id = id;
+    damage_window_bounds(c, next);
+    return 0;
+}
+
+int lh_compositor_focus_next(LhCompositor *c)
+{
+    size_t current = SIZE_MAX;
+    size_t i;
+
+    if (!c || !c->window_count)
+        return -1;
+    for (i = 0; i < c->window_count; ++i) {
+        if (c->windows[i].id == c->focused_id) {
+            current = i;
+            break;
+        }
+    }
+    for (i = 1; i <= c->window_count; ++i) {
+        size_t index = current == SIZE_MAX
+            ? c->window_count - i
+            : (current + c->window_count - i) % c->window_count;
+        if (c->windows[index].visible)
+            return lh_compositor_focus(c, c->windows[index].id);
+    }
+    return -1;
+}
+
+int lh_compositor_window_set_title(LhCompositor *c, uint32_t id,
+                                   const char *title)
+{
+    LhCompositorWindow *w = find_window(c, id, NULL);
+    size_t i;
+
+    if (!w || !title) {
+        errno = EINVAL;
+        return -1;
+    }
+    damage_window_bounds(c, w);
+    for (i = 0; i + 1 < sizeof(w->title) && title[i]; ++i) {
+        unsigned char ch = (unsigned char)title[i];
+        w->title[i] = ch >= 32 && ch <= 126 ? (char)ch : '?';
+    }
+    w->title[i] = '\0';
+    w->decorated = 1;
+    damage_window_bounds(c, w);
     return 0;
 }
 
@@ -331,8 +557,10 @@ uint32_t lh_compositor_hit_test(const LhCompositor *c, int32_t x, int32_t y)
         const LhCompositorWindow *w = &c->windows[i - 1];
         int64_t right = (int64_t)w->x + w->surface.width;
         int64_t bottom = (int64_t)w->y + w->surface.height;
+        int64_t top = (int64_t)w->y -
+            (w->decorated ? LH_COMPOSITOR_TITLEBAR_HEIGHT : 0);
 
-        if (w->visible && x >= w->x && y >= w->y &&
+        if (w->visible && x >= w->x && y >= top &&
             (int64_t)x < right && (int64_t)y < bottom)
             return w->id;
     }
@@ -608,5 +836,49 @@ done:
     if (result)
         fprintf(stderr, "COMPOSITOR_TEST_STAGE=%d\n", stage);
     lh_compositor_destroy(&c);
-    return result;
+    if (result)
+        return result;
+
+    {
+        uint32_t decorated_id;
+        LhSurface *decorated_surface;
+
+        if (lh_compositor_init(&c, 96, 72,
+                               UINT32_C(0x00101010)) != 0)
+            return 1;
+        if (lh_compositor_window_create(&c, 12, 40, 64, 20,
+                                        &decorated_id) != 0 ||
+            lh_compositor_window_set_title(&c, decorated_id,
+                                           "native test window") != 0)
+            goto decoration_fail;
+        decorated_surface = lh_compositor_window_surface(&c, decorated_id);
+        if (!decorated_surface ||
+            lh_surface_fill(decorated_surface,
+                            (LhRect){0, 0, 64, 20},
+                            UINT32_C(0x00006080)) != 0 ||
+            lh_compositor_window_damage(&c, decorated_id,
+                                       (LhRect){0, 0, 64, 20}) != 0 ||
+            lh_compositor_compose(&c) < 1 ||
+            lh_compositor_hit_test(&c, 14, 20) != decorated_id ||
+            lh_compositor_hit_test(&c, 14, 40) != decorated_id ||
+            c.output.pixels[20 * 96 + 12] == UINT32_C(0x00101010) ||
+            c.output.pixels[22 * 96 + 57] != UINT32_C(0x007d3028))
+            goto decoration_fail;
+        if (lh_compositor_window_move(&c, decorated_id, 20, 44) != 0 ||
+            lh_compositor_compose(&c) < 1 ||
+            c.output.pixels[20 * 96 + 12] != UINT32_C(0x00101010) ||
+            c.output.pixels[24 * 96 + 20] == UINT32_C(0x00101010))
+            goto decoration_fail;
+        if (lh_compositor_focus_next(&c) != 0 ||
+            c.focused_id != decorated_id ||
+            lh_compositor_window_destroy(&c, decorated_id) != 0 ||
+            c.focused_id != 0)
+            goto decoration_fail;
+        lh_compositor_destroy(&c);
+    }
+    return 0;
+
+decoration_fail:
+    lh_compositor_destroy(&c);
+    return 1;
 }

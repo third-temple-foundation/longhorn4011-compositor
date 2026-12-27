@@ -7,7 +7,8 @@ NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 DIRTY-RECTANGLE DRM SCANOUT COPY WITH PITCH/BOUNDS CHECKS.
-FIRST-PASS PLEX TOPBAR, TASKBAR, SIDEBAR AND DESKTOP WINDOW.
+PLEX TOPBAR, TASKBAR, SIDEBAR, START MENU AND DESKTOP WINDOW.
+DECORATED CLIENT WINDOWS WITH TITLE AND CLOSE REQUEST DELIVERY.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
@@ -77,6 +78,10 @@ SURFACES
 - scanout copy validates output bounds, pitch and mapped buffer size
 - opaque XRGB window surfaces; no alpha blending, blur or GPU acceleration
 - fixed 64-window scene limit; up to 16 same-UID local clients
+- server-side titlebars and close controls for application windows
+- cooperative close events delivered to owning client processes
+- Start menu opens, dismisses and requests close for focused applications
+- Tab cycles visible windows; Escape dismisses the menu before exiting
 
 BUILD AND TEST
 --------------
@@ -103,7 +108,12 @@ Operations:
 - CREATE one window per client connection
 - PRESENT a bounded damage rectangle
 - MOVE the client window
+- TITLE updates the server-side titlebar
 - DESTROY the client window
+
+The compositor owns titlebars and close controls. Clicking close queues
+LH_PROTOCOL_EVENT_CLOSE to the owning client. The client decides when to
+release its surface and process resources; the compositor does not kill it.
 
 Limits: 16 clients, one window per client, 64 MiB per surface.
 The server copies only the submitted damage rectangle into its owned
@@ -114,18 +124,23 @@ Run the sample client from another terminal on the same user session:
     ./build/lh-demo
 
 The server sends focus transitions and normalized key/pointer events to
-the focused client. The current shell is opaque XRGB gradient chrome with
-a Start button, not a full Plex glass implementation. Clipboard, text
-input, window decorations and a full application lifecycle manager are
-not implemented.
+the focused client. Application surfaces receive an opaque server-side
+titlebar and close control. Close is a cooperative request, not process
+termination. The Start menu can close the focused client and dismiss
+itself. The shell remains opaque XRGB chrome, not full Plex glass.
+Clipboard, text input and a full application lifecycle manager remain
+unimplemented.
 
 NATIVE COMPOSITOR SESSION
 ------------------------
     ./build/lh-linux --run /dev/dri/cardN
 
 This takes over one connected DRM output and runs the native software
-scene. ESC exits, TAB switches focus, left click focuses a window, and
-left-drag moves application windows.
+scene. ESC dismisses the Start menu or exits, TAB cycles visible windows,
+left click focuses a window, titlebar drag moves application windows,
+and the titlebar close control sends a cooperative close request. The
+Start button opens actions for closing the focused application or
+dismissing the menu.
 A software pointer is drawn over the scene. Run only on the active
 dedicated Linux VT after the display manager releases DRM master.
 
@@ -159,7 +174,6 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - absolute pointer calibration and reconnect key-state baseline
-- start menu actions, window decorations and close controls
 - clipboard, text input and application lifecycle manager
 - alpha blending, blur and Plex glass effects
 - atomic KMS, page flipping, vblank scheduling and multi-output layout
@@ -168,11 +182,10 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add interactive shell actions, window decorations and application close requests.
-2. Add absolute pointer calibration and key-state baseline on reconnect.
-3. Add more hotplug, VT handoff and real-device regression tests.
-4. Add atomic KMS page flipping and vblank scheduling.
-5. Add multiple outputs, clipboard, text input and full Plex glass presentation.
+1. Add absolute pointer calibration and key-state baseline on reconnect.
+2. Add more hotplug, VT handoff and real-device regression tests.
+3. Add atomic KMS page flipping and vblank scheduling.
+4. Add multiple outputs, clipboard, text input and full Plex glass presentation.
 
 VERIFICATION BOUNDARY
 ---------------------

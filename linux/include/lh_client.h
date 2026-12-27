@@ -21,6 +21,7 @@ int lh_client_connect(LhClient *client);
 int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
                             uint32_t width, uint32_t height);
 int lh_client_present(LhClient *client, LhRect damage);
+int lh_client_set_title(LhClient *client, const char *title);
 int lh_client_move(LhClient *client, int32_t x, int32_t y);
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms);
