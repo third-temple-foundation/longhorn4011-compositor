@@ -1,0 +1,53 @@
+#ifndef LH_COMPOSITOR_H
+#define LH_COMPOSITOR_H
+
+#include "lh_surface.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define LH_COMPOSITOR_MAX_WINDOWS 64
+#define LH_COMPOSITOR_MAX_DAMAGE 64
+
+typedef struct LhCompositorWindow {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    unsigned int visible;
+    LhSurface surface;
+} LhCompositorWindow;
+
+typedef struct LhCompositor {
+    LhSurface output;
+    uint32_t background;
+    LhCompositorWindow windows[LH_COMPOSITOR_MAX_WINDOWS];
+    size_t window_count;
+    uint32_t focused_id;
+    uint32_t next_id;
+    LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
+    size_t damage_count;
+    unsigned int full_damage;
+} LhCompositor;
+
+int lh_compositor_init(LhCompositor *compositor, uint32_t width,
+                       uint32_t height, uint32_t background);
+void lh_compositor_destroy(LhCompositor *compositor);
+int lh_compositor_window_create(LhCompositor *compositor, int32_t x,
+                                int32_t y, uint32_t width, uint32_t height,
+                                uint32_t *id_out);
+int lh_compositor_window_destroy(LhCompositor *compositor, uint32_t id);
+int lh_compositor_window_move(LhCompositor *compositor, uint32_t id,
+                              int32_t x, int32_t y);
+int lh_compositor_window_set_visible(LhCompositor *compositor, uint32_t id,
+                                     int visible);
+int lh_compositor_window_raise(LhCompositor *compositor, uint32_t id);
+int lh_compositor_focus(LhCompositor *compositor, uint32_t id);
+LhSurface *lh_compositor_window_surface(LhCompositor *compositor,
+                                        uint32_t id);
+int lh_compositor_window_damage(LhCompositor *compositor, uint32_t id,
+                                LhRect local_damage);
+int lh_compositor_damage(LhCompositor *compositor, LhRect screen_damage);
+int lh_compositor_compose(LhCompositor *compositor);
+int lh_compositor_self_test(void);
+
+#endif
