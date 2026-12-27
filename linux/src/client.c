@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <poll.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -16,6 +17,112 @@ static void client_init(LhClient *client)
     memset(client, 0, sizeof(*client));
     client->fd = -1;
     client->memfd = -1;
+}
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return -1;
+    return (int64_t)now.tv_sec * INT64_C(1000) +
+           (int64_t)now.tv_nsec / INT64_C(1000000);
+}
+
+static int wait_fd(int fd, short events, int64_t deadline)
+{
+    struct pollfd descriptor;
+
+    descriptor.fd = fd;
+    descriptor.events = events;
+    descriptor.revents = 0;
+    for (;;) {
+        int timeout = -1;
+        int64_t now;
+        int ready;
+
+        if (deadline >= 0) {
+            now = monotonic_ms();
+            if (now < 0)
+                return -1;
+            if (now >= deadline) {
+                errno = ETIMEDOUT;
+                return 0;
+            }
+            if (deadline - now > INT_MAX)
+                timeout = INT_MAX;
+            else
+                timeout = (int)(deadline - now);
+        }
+        ready = poll(&descriptor, 1, timeout);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready <= 0)
+            return ready;
+        if (descriptor.revents & (POLLERR | POLLNVAL)) {
+            errno = ECONNRESET;
+            return -1;
+        }
+        if (descriptor.revents & events)
+            return 1;
+        if (descriptor.revents & POLLHUP) {
+            errno = ECONNRESET;
+            return -1;
+        }
+    }
+}
+
+static int receive_packet(int fd, LhProtocolMessage *message,
+                          int64_t deadline)
+{
+    struct iovec vector;
+    struct msghdr header;
+    union {
+        struct cmsghdr alignment;
+        unsigned char bytes[CMSG_SPACE(sizeof(int) * 4)];
+    } control;
+    struct cmsghdr *cmsg;
+    ssize_t received;
+    unsigned int fd_count = 0;
+
+    if (wait_fd(fd, POLLIN, deadline) <= 0)
+        return -1;
+    memset(&header, 0, sizeof(header));
+    memset(&control, 0, sizeof(control));
+    vector.iov_base = message;
+    vector.iov_len = sizeof(*message);
+    header.msg_iov = &vector;
+    header.msg_iovlen = 1;
+    header.msg_control = control.bytes;
+    header.msg_controllen = sizeof(control.bytes);
+    do {
+        received = recvmsg(fd, &header, MSG_CMSG_CLOEXEC | MSG_TRUNC);
+    } while (received < 0 && errno == EINTR);
+    if (received < 0)
+        return -1;
+
+    for (cmsg = CMSG_FIRSTHDR(&header); cmsg;
+         cmsg = CMSG_NXTHDR(&header, cmsg)) {
+        size_t count, i;
+        int *fds;
+
+        if (cmsg->cmsg_level != SOL_SOCKET ||
+            cmsg->cmsg_type != SCM_RIGHTS ||
+            cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
+            continue;
+        count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        fds = (int *)CMSG_DATA(cmsg);
+        for (i = 0; i < count; ++i) {
+            close(fds[i]);
+            ++fd_count;
+        }
+    }
+    if (received != (ssize_t)sizeof(*message) ||
+        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || fd_count != 0) {
+        errno = EPROTO;
+        return -1;
+    }
+    return 0;
 }
 
 static int queue_event(LhClient *client,
@@ -50,13 +157,19 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         struct cmsghdr alignment;
         unsigned char bytes[CMSG_SPACE(sizeof(int))];
     } control;
-    ssize_t sent, received;
+    ssize_t sent;
     uint32_t expected_type;
+    int64_t now;
+    int64_t deadline;
 
     if (!client || !message || client->fd < 0) {
         errno = ENOTCONN;
         return -1;
     }
+    now = monotonic_ms();
+    if (now < 0)
+        return -1;
+    deadline = now + 5000;
     expected_type = message->type;
     memset(&header, 0, sizeof(header));
     memset(&control, 0, sizeof(control));
@@ -75,7 +188,12 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         cmsg->cmsg_len = CMSG_LEN(sizeof(int));
         memcpy(CMSG_DATA(cmsg), &send_fd, sizeof(send_fd));
     }
-    sent = sendmsg(client->fd, &header, MSG_NOSIGNAL);
+
+    if (wait_fd(client->fd, POLLOUT, deadline) <= 0)
+        return -1;
+    do {
+        sent = sendmsg(client->fd, &header, MSG_NOSIGNAL | MSG_DONTWAIT);
+    } while (sent < 0 && errno == EINTR);
     if (sent != (ssize_t)sizeof(*message)) {
         if (sent >= 0)
             errno = EIO;
@@ -83,11 +201,9 @@ static int transact(LhClient *client, LhProtocolMessage *message,
     }
 
     for (;;) {
-        do {
-            received = recv(client->fd, message, sizeof(*message), 0);
-        } while (received < 0 && errno == EINTR);
-        if (received != (ssize_t)sizeof(*message) ||
-            message->magic != LH_PROTOCOL_MAGIC ||
+        if (receive_packet(client->fd, message, deadline) != 0)
+            return -1;
+        if (message->magic != LH_PROTOCOL_MAGIC ||
             message->version != LH_PROTOCOL_VERSION) {
             errno = EPROTO;
             return -1;
