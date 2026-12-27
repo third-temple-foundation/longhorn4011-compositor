@@ -398,6 +398,16 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
    close(dev->fd);
    dev->fd = -1;
    dev->pending_size = 0;
+   {
+    LhInputEvent lost = {
+     .kind = LH_INPUT_SYN_DROPPED,
+     .code = SYN_DROPPED,
+     .value = 0,
+     .time_us = 0
+    };
+    if (emit_calibrated(&lost, &dispatch) != 0)
+     return -1;
+   }
   }
  }
  return total;
@@ -501,11 +511,12 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 1 ||
-     s.count != 7 || d.fd != -1)
+     s.count != 8 || s.last.kind != LH_INPUT_SYN_DROPPED || d.fd != -1)
   return 1;
 
  if (lh_input_poll(&d, 1, 0, test_emit, &s) != 0)
   return 1;
+ s = (TestState){0};
 
  if (pipe(pipefd) != 0)
   return 1;
@@ -517,8 +528,10 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 0 ||
-     d.fd != -1 || d.pending_size != 0 || s.count != 7)
+     d.fd != -1 || d.pending_size != 0 || s.count != 1 ||
+     s.last.kind != LH_INPUT_SYN_DROPPED)
   return 1;
+ s = (TestState){0};
 
  if(pipe(pipefd)!=0)
   return 1;
@@ -549,12 +562,13 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if(lh_input_poll(&d,1,100,test_emit,&s)!=3||
-    s.count!=10||s.history[7].kind!=LH_INPUT_POINTER_ABS||
-    s.history[7].code!=ABS_X||s.history[7].value!=50||
-    s.history[8].kind!=LH_INPUT_POINTER_ABS||
-    s.history[8].code!=ABS_Y||s.history[8].value!=50||
-    s.history[9].kind!=LH_INPUT_POINTER_BUTTON||
-    s.history[9].code!=BTN_LEFT||s.history[9].value!=1||d.fd!=-1)
+    s.count!=4||s.history[0].kind!=LH_INPUT_POINTER_ABS||
+    s.history[0].code!=ABS_X||s.history[0].value!=50||
+    s.history[1].kind!=LH_INPUT_POINTER_ABS||
+    s.history[1].code!=ABS_Y||s.history[1].value!=50||
+    s.history[2].kind!=LH_INPUT_POINTER_BUTTON||
+    s.history[2].code!=BTN_LEFT||s.history[2].value!=1||
+    s.history[3].kind!=LH_INPUT_SYN_DROPPED||d.fd!=-1)
   return 1;
  {
   LhInputDispatch dispatch = {&d, test_emit, &s};

@@ -56,6 +56,7 @@ INPUT PATH
 - map BTN_TOUCH to the compositor left-button action
 - nonblocking reads with poll-based dispatch
 - handle EINTR, EAGAIN, EOF and device removal
+- emit a SYN_DROPPED reset marker when an input fd disappears
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
 - seed the decoder key bitmap from EVIOCGKEY when each device is opened
