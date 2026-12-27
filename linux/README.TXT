@@ -6,6 +6,7 @@ STATUS
 NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
+FIRST-PASS PLEX TOPBAR, TASKBAR, SIDEBAR AND DESKTOP WINDOW.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
@@ -69,7 +70,7 @@ SURFACES
 - clipped source-to-destination blit
 - synthetic bounds and clipping tests
 - damage rectangles with bounded queue and full-frame overflow fallback
-- opaque XRGB window surfaces; no alpha blending or GPU acceleration
+- opaque XRGB window surfaces; no alpha blending, blur or GPU acceleration
 - fixed 64-window scene limit; up to 16 same-UID local clients
 
 BUILD AND TEST
@@ -102,8 +103,10 @@ Run the sample client from another terminal on the same user session:
     ./build/lh-demo
 
 The server sends focus transitions and normalized key/pointer events to
-the focused client. Clipboard, text input, decorations, and a full
-application lifecycle manager are not implemented.
+the focused client. The current shell is opaque XRGB gradient chrome with
+a Start button, not a full Plex glass implementation. Clipboard, text
+input, window decorations and a full application lifecycle manager are
+not implemented.
 
 NATIVE COMPOSITOR SESSION
 ------------------------
@@ -145,7 +148,9 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - absolute pointer calibration and reconnect key-state baseline
+- start menu, window decorations and close controls
 - clipboard, text input, close requests and application lifecycle manager
+- alpha blending, blur and Plex glass effects
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
 - alpha blending and GPU acceleration
 - Plex decorations, taskbar, Start menu, sidebar and wallpaper
@@ -156,7 +161,7 @@ NEXT
 2. Add alpha surfaces and page-flipped scanout with vblank handling.
 3. Add clipboard and text input.
 4. Add multiple outputs and display layout.
-5. Build Plex chrome, taskbar, Start menu, sidebar and wallpaper.
+5. Expand Plex chrome with Start menu, window controls, wallpaper and transitions.
 
 LICENSE / ASSETS
 ----------------
