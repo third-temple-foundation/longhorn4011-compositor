@@ -29,6 +29,9 @@ static void protocol_test_child(void)
     if (lh_client_set_opacity(&client, 192) != 0 ||
         lh_client_set_opacity(&client, 256) != -1)
         _exit(21);
+    if (lh_client_set_pixel_format(&client, LH_PIXEL_FORMAT_ARGB32) != 0 ||
+        lh_client_set_pixel_format(&client, 3) != -1)
+        _exit(22);
 
     seals = fcntl(client.memfd, F_GET_SEALS);
     if (seals < 0 ||
@@ -81,6 +84,7 @@ int lh_protocol_self_test(void)
     int sent_close = 0;
     int saw_title = 0;
     int saw_opacity = 0;
+    int saw_pixel_format = 0;
     int result = 1;
     unsigned int attempt;
 
@@ -145,6 +149,9 @@ int lh_protocol_self_test(void)
                 saw_title = 1;
             if (compositor.windows[0].opacity == 192)
                 saw_opacity = 1;
+            if (compositor.windows[0].pixel_format ==
+                LH_PIXEL_FORMAT_ARGB32)
+                saw_pixel_format = 1;
             if (surface && surface->pixels[0] == UINT32_C(0x00123456)) {
                 LhInputEvent event = {
                     .kind = LH_INPUT_KEY,
@@ -184,7 +191,7 @@ int lh_protocol_self_test(void)
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
         !saw_create || !saw_present || !saw_move || !sent_input ||
         !sent_close || !saw_title || !saw_opacity ||
-        compositor.window_count != 0)
+        !saw_pixel_format || compositor.window_count != 0)
         goto done;
 
     lh_protocol_server_close(&server, &compositor);

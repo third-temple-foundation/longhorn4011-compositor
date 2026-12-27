@@ -631,6 +631,15 @@ static int handle_client_message(LhProtocolClient *client,
                            message.opacity) != 0) {
                 status = -errno;
             }
+        } else if (message.type == LH_PROTOCOL_PIXEL_FORMAT) {
+            if (!client->window_id ||
+                message.window_id != client->window_id) {
+                status = -EINVAL;
+            } else if (lh_compositor_window_set_pixel_format(
+                           compositor, client->window_id,
+                           message.pixel_format) != 0) {
+                status = -errno;
+            }
         } else if (message.type == LH_PROTOCOL_DESTROY) {
             if (!client->window_id ||
                 message.window_id != client->window_id) {

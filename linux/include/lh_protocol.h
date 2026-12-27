@@ -9,7 +9,7 @@
 #include <sys/types.h>
 
 #define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
-#define LH_PROTOCOL_VERSION 3
+#define LH_PROTOCOL_VERSION 4
 #define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
 #define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
 #define LH_PROTOCOL_MAX_CLIENTS 16
@@ -25,7 +25,8 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_DESTROY = 4,
     LH_PROTOCOL_EVENT = 5,
     LH_PROTOCOL_TITLE = 6,
-    LH_PROTOCOL_OPACITY = 7
+    LH_PROTOCOL_OPACITY = 7,
+    LH_PROTOCOL_PIXEL_FORMAT = 8
 } LhProtocolType;
 
 typedef struct LhProtocolMessage {
@@ -47,6 +48,7 @@ typedef struct LhProtocolMessage {
     int32_t pointer_y;
     char title[LH_PROTOCOL_TITLE_SIZE];
     uint32_t opacity;
+    uint32_t pixel_format;
 } LhProtocolMessage;
 
 typedef struct LhProtocolEvent {

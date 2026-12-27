@@ -82,9 +82,10 @@ SURFACES
 - compositor returns the exact rendered damage snapshot to the scanout path
 - DRM copies only damaged rows and columns into the dumb scanout buffer
 - scanout copy validates output bounds, pitch and mapped buffer size
-- XRGB window surfaces with per-window software opacity blending (0..255)
+- XRGB opaque surfaces remain the default for existing clients
+- opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
 - shell taskbar, sidebar and launcher use translucent opacity values
-- no per-pixel alpha channel, blur, GPU acceleration or vblank sync
+- no shell per-pixel glass material, blur, GPU acceleration or vblank sync
 - fixed 64-window scene limit; up to 16 same-UID local clients
 - server-side titlebars and close controls for application windows
 - cooperative close events delivered to owning client processes
@@ -117,7 +118,8 @@ Operations:
 - PRESENT a bounded damage rectangle
 - MOVE the client window
 - TITLE updates the server-side titlebar
-- OPACITY controls software blend opacity from 0 (transparent) to 255 (opaque)
+- OPACITY controls window opacity from 0 (transparent) to 255 (opaque)
+- PIXEL_FORMAT selects XRGB32 or ARGB32; ARGB alpha is combined with window opacity
 - DESTROY the client window
 
 The compositor owns titlebars and close controls. Clicking close queues
@@ -138,9 +140,10 @@ titlebar and close control. Close is a cooperative request, not process
 termination. The Start menu can close the focused client and dismiss
 itself. The desktop wallpaper is a compositor-owned vertical gradient and is
 reconstructed on every damaged region. The taskbar, sidebar and launcher
-use software opacity blending over lower scene layers. The shell still
-has no per-pixel alpha channel, blur or full Plex glass effects. Clipboard, text input and a full application
-lifecycle manager remain unimplemented.
+use software opacity blending over lower scene layers. ARGB32 client
+surfaces support per-pixel alpha; shell materials still lack per-pixel
+glass textures, blur and full Plex glass effects. Clipboard, text input
+and a full application lifecycle manager remain unimplemented.
 
 NATIVE COMPOSITOR SESSION
 ------------------------
@@ -185,7 +188,7 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - clipboard, text input and application lifecycle manager
-- per-pixel alpha, blur and full Plex glass effects
+- shell per-pixel glass materials, blur and full Plex glass effects
 - atomic KMS, page flipping, vblank scheduling and multi-output layout
 - GPU acceleration
 - verified hardware operation on a physical DRM/KMS device

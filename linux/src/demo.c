@@ -18,14 +18,21 @@ int main(void)
         return 1;
     }
 
+    if (lh_client_set_pixel_format(&client, LH_PIXEL_FORMAT_ARGB32) != 0) {
+        perror("set demo pixel format");
+        lh_client_close(&client);
+        return 1;
+    }
+
     for (y = 0; y < client.height; ++y) {
         for (x = 0; x < client.width; ++x) {
             uint32_t red = 24u + (x * 72u) / client.width;
             uint32_t green = 40u + (y * 96u) / client.height;
             uint32_t blue = 72u + ((x + y) * 80u) /
                                       (client.width + client.height);
+            uint32_t alpha = 128u + (x * 127u) / client.width;
             client.pixels[(size_t)y * client.width + x] =
-                (red << 16) | (green << 8) | blue;
+                (alpha << 24) | (red << 16) | (green << 8) | blue;
         }
     }
 

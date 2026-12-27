@@ -10,6 +10,8 @@
 #define LH_COMPOSITOR_MAX_DAMAGE 64
 #define LH_COMPOSITOR_TITLEBAR_HEIGHT 24
 #define LH_COMPOSITOR_TITLE_SIZE 64
+#define LH_PIXEL_FORMAT_XRGB32 UINT32_C(1)
+#define LH_PIXEL_FORMAT_ARGB32 UINT32_C(2)
 
 typedef struct LhCompositorWindow {
     uint32_t id;
@@ -18,6 +20,7 @@ typedef struct LhCompositorWindow {
     unsigned int visible;
     unsigned int decorated;
     uint8_t opacity;
+    uint32_t pixel_format;
     char title[LH_COMPOSITOR_TITLE_SIZE];
     LhSurface surface;
 } LhCompositorWindow;
@@ -59,6 +62,8 @@ int lh_compositor_window_set_title(LhCompositor *compositor, uint32_t id,
                                    const char *title);
 int lh_compositor_window_set_opacity(LhCompositor *compositor, uint32_t id,
                                      unsigned int opacity);
+int lh_compositor_window_set_pixel_format(LhCompositor *compositor,
+                                          uint32_t id, uint32_t format);
 uint32_t lh_compositor_hit_test(const LhCompositor *compositor, int32_t x,
                                 int32_t y);
 int lh_compositor_window_get_geometry(const LhCompositor *compositor,

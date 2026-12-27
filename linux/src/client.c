@@ -610,6 +610,28 @@ int lh_client_set_opacity(LhClient *client, uint32_t opacity)
     return transact(client, &message, -1);
 }
 
+int lh_client_set_pixel_format(LhClient *client, uint32_t format)
+{
+    LhProtocolMessage message;
+
+    if (!client || !client->window_id) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (format != LH_PIXEL_FORMAT_XRGB32 &&
+        format != LH_PIXEL_FORMAT_ARGB32) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_PIXEL_FORMAT;
+    message.window_id = client->window_id;
+    message.pixel_format = format;
+    return transact(client, &message, -1);
+}
+
 int lh_client_move(LhClient *client, int32_t x, int32_t y)
 {
     LhProtocolMessage message;
