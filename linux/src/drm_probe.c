@@ -2,6 +2,7 @@
 #include "lh_compositor.h"
 #include "lh_input.h"
 #include "lh_protocol.h"
+#include "lh_shell.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -630,6 +631,8 @@ typedef struct DesktopInput {
     LhProtocolServer *protocol;
     uint32_t primary_window;
     uint32_t bar_window;
+    uint32_t taskbar_window;
+    uint32_t sidebar_window;
     int32_t pointer_x;
     int32_t pointer_y;
     uint32_t drag_id;
@@ -713,7 +716,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                                  input->pointer_y);
             if (id) {
                 (void)lh_compositor_focus(input->compositor, id);
-                if (id != input->bar_window) {
+                if (id != input->bar_window && id != input->taskbar_window &&\n                    id != input->sidebar_window) {
                     int32_t x, y;
                     if (lh_compositor_window_get_geometry(
                             input->compositor, id, &x, &y, NULL, NULL) == 0) {
@@ -758,15 +761,13 @@ int lh_drm_compositor_run(const char *path)
     LhCompositor compositor;
     LhInputDevice input_devices[LH_INPUT_MAX_DEVICES];
     LhProtocolServer protocol_server;
+    LhShell shell;
     DesktopInput input;
     uint64_t dumb_cap = 0;
     uint64_t map_offset = 0;
     uint32_t handles[4] = {0, 0, 0, 0};
     uint32_t pitches[4] = {0, 0, 0, 0};
     uint32_t offsets[4] = {0, 0, 0, 0};
-    uint32_t bar_height, panel_width, panel_height;
-    uint32_t panel_x, panel_y;
-    uint32_t bar_id = 0, panel_id = 0;
     int input_count = 0;
     int input_watch_fd = -1;
     int scene_ready = 0;
@@ -983,53 +984,20 @@ int lh_drm_compositor_run(const char *path)
     if (lh_protocol_server_open(&protocol_server) != 0)
         fprintf(stderr, "LOCAL_CLIENTS=DISABLED: %s\n", strerror(errno));
 
-    bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay / 4u : 32u;
-    if (bar_height == 0)
-        bar_height = 1;
-    panel_width = pick.mode.hdisplay * 2u / 3u;
-    panel_height = pick.mode.vdisplay * 2u / 3u;
-    if (panel_width < 160) panel_width = pick.mode.hdisplay;
-    if (panel_height < 120) panel_height = pick.mode.vdisplay;
-    if (panel_width > pick.mode.hdisplay) panel_width = pick.mode.hdisplay;
-    if (panel_height > pick.mode.vdisplay - bar_height)
-        panel_height = pick.mode.vdisplay - bar_height;
-    panel_x = (pick.mode.hdisplay - panel_width) / 2u;
-    panel_y = bar_height + (pick.mode.vdisplay - bar_height - panel_height) / 2u;
-
-    if (lh_compositor_window_create(&compositor, 0, 0,
-                                    pick.mode.hdisplay, bar_height,
-                                    &bar_id) != 0 ||
-        lh_compositor_window_create(&compositor, (int32_t)panel_x,
-                                    (int32_t)panel_y, panel_width,
-                                    panel_height, &panel_id) != 0) {
-        fprintf(stderr, "create initial desktop windows failed\n");
+    if (lh_shell_create(&compositor, &shell) != 0) {
+        fprintf(stderr, "create native Plex shell failed\\n");
         goto done;
     }
     input.compositor = &compositor;
     input.protocol = &protocol_server;
-    input.primary_window = panel_id;
-    input.bar_window = bar_id;
+    input.primary_window = shell.main_window;
+    input.bar_window = shell.topbar_window;
+    input.taskbar_window = shell.taskbar_window;
+    input.sidebar_window = shell.sidebar_window;
     input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
     input.pointer_y = (int32_t)(pick.mode.vdisplay / 2u);
     (void)lh_compositor_cursor_move(&compositor,
                                     input.pointer_x, input.pointer_y);
-
-    if (lh_surface_fill(lh_compositor_window_surface(&compositor, bar_id),
-                        (LhRect){0, 0, pick.mode.hdisplay, bar_height},
-                        UINT32_C(0x002d4963)) != 0 ||
-        lh_surface_fill(lh_compositor_window_surface(&compositor, panel_id),
-                        (LhRect){0, 0, panel_width, panel_height},
-                        UINT32_C(0x00c6cbd1)) != 0 ||
-        lh_compositor_window_damage(&compositor, bar_id,
-                                    (LhRect){0, 0, pick.mode.hdisplay,
-                                             bar_height}) != 0 ||
-        lh_compositor_window_damage(&compositor, panel_id,
-                                    (LhRect){0, 0, panel_width,
-                                             panel_height}) != 0 ||
-        lh_compositor_focus(&compositor, panel_id) != 0) {
-        fprintf(stderr, "initialize desktop scene failed\n");
-        goto done;
-    }
 
     handles[0] = display.handle;
     pitches[0] = display.pitch;
@@ -1078,7 +1046,7 @@ int lh_drm_compositor_run(const char *path)
     printf("MODE=%s %ux%u @ %uHz\n", pick.mode.name,
            pick.mode.hdisplay, pick.mode.vdisplay, pick.mode.vrefresh);
     printf("INPUT_DEVICES=%d\n", input_count);
-    puts("ESC exits; TAB switches focus; left click focuses; drag moves the main window.");
+    puts("ESC exits; TAB switches focus; click focuses; drag moves app windows.");
     fflush(stdout);
 
     while (!g_stop_requested) {
