@@ -332,7 +332,8 @@ static void blur_backdrop_region(LhCompositor *c,
     unsigned int radius = w->backdrop_blur_radius;
     int64_t y;
 
-    if (!radius || w->opacity == UINT8_MAX ||
+    if (!radius || !w->opacity ||
+        w->opacity == UINT8_MAX ||
         w->pixel_format != LH_PIXEL_FORMAT_XRGB32 || !c->blur_scratch)
         return;
     if (right > damage_right) right = damage_right;
@@ -353,6 +354,12 @@ static void blur_backdrop_region(LhCompositor *c,
     if (copy_right > c->output.width) copy_right = c->output.width;
     if (copy_bottom > c->output.height) copy_bottom = c->output.height;
 
+    /*
+     * Snapshot only the source rectangle. The horizontal pass writes its
+     * intermediate rows to output; the vertical pass consumes those rows.
+     * Halo rows are restored afterward so later windows see the original
+     * underlay outside this panel's surface.
+     */
     for (y = copy_top; y < copy_bottom; ++y) {
         size_t offset = (size_t)y * c->output.stride + (size_t)copy_left;
         size_t count = (size_t)(copy_right - copy_left);
@@ -360,42 +367,71 @@ static void blur_backdrop_region(LhCompositor *c,
                count * sizeof(uint32_t));
     }
 
-    for (y = top; y < bottom; ++y) {
+    for (y = copy_top; y < copy_bottom; ++y) {
         int64_t x;
-        int64_t y0 = y - (int64_t)radius;
-        int64_t y1 = y + (int64_t)radius;
-        if (y0 < 0) y0 = 0;
-        if (y1 >= c->output.height) y1 = (int64_t)c->output.height - 1;
+        const uint32_t *source = c->blur_scratch +
+            (size_t)y * c->output.stride;
+        uint32_t *target = c->output.pixels +
+            (size_t)y * c->output.stride;
+
         for (x = left; x < right; ++x) {
             int64_t x0 = x - (int64_t)radius;
             int64_t x1 = x + (int64_t)radius;
             uint64_t red = 0, green = 0, blue = 0;
-            uint32_t samples = 0;
-            int64_t sy;
+            uint32_t samples;
+            int64_t sx;
 
             if (x0 < 0) x0 = 0;
             if (x1 >= c->output.width)
                 x1 = (int64_t)c->output.width - 1;
-            for (sy = y0; sy <= y1; ++sy) {
-                int64_t sx;
-                const uint32_t *row = c->blur_scratch +
-                    (size_t)sy * c->output.stride;
-                for (sx = x0; sx <= x1; ++sx) {
-                    uint32_t pixel = row[sx];
-                    red += (pixel >> 16) & 0xffu;
-                    green += (pixel >> 8) & 0xffu;
-                    blue += pixel & 0xffu;
-                    ++samples;
-                }
+            samples = (uint32_t)(x1 - x0 + 1);
+            for (sx = x0; sx <= x1; ++sx) {
+                uint32_t pixel = source[sx];
+                red += (pixel >> 16) & 0xffu;
+                green += (pixel >> 8) & 0xffu;
+                blue += pixel & 0xffu;
             }
-            if (samples) {
-                c->output.pixels[(size_t)y * c->output.stride +
-                                 (size_t)x] =
-                    ((uint32_t)(red / samples) << 16) |
-                    ((uint32_t)(green / samples) << 8) |
-                    (uint32_t)(blue / samples);
-            }
+            target[x] = ((uint32_t)(red / samples) << 16) |
+                       ((uint32_t)(green / samples) << 8) |
+                       (uint32_t)(blue / samples);
         }
+    }
+
+    for (y = top; y < bottom; ++y) {
+        int64_t x;
+        int64_t y0 = y - (int64_t)radius;
+        int64_t y1 = y + (int64_t)radius;
+
+        if (y0 < copy_top) y0 = copy_top;
+        if (y1 >= copy_bottom) y1 = copy_bottom - 1;
+        for (x = left; x < right; ++x) {
+            uint64_t red = 0, green = 0, blue = 0;
+            uint32_t samples = (uint32_t)(y1 - y0 + 1);
+            int64_t sy;
+
+            for (sy = y0; sy <= y1; ++sy) {
+                uint32_t pixel = c->output.pixels[
+                    (size_t)sy * c->output.stride + (size_t)x];
+                red += (pixel >> 16) & 0xffu;
+                green += (pixel >> 8) & 0xffu;
+                blue += pixel & 0xffu;
+            }
+            c->output.pixels[(size_t)y * c->output.stride + (size_t)x] =
+                ((uint32_t)(red / samples) << 16) |
+                ((uint32_t)(green / samples) << 8) |
+                (uint32_t)(blue / samples);
+        }
+    }
+
+    for (y = copy_top; y < top; ++y) {
+        size_t offset = (size_t)y * c->output.stride + (size_t)left;
+        memcpy(c->output.pixels + offset, c->blur_scratch + offset,
+               (size_t)(right - left) * sizeof(uint32_t));
+    }
+    for (y = bottom; y < copy_bottom; ++y) {
+        size_t offset = (size_t)y * c->output.stride + (size_t)left;
+        memcpy(c->output.pixels + offset, c->blur_scratch + offset,
+               (size_t)(right - left) * sizeof(uint32_t));
     }
 }
 
@@ -1308,6 +1344,18 @@ done:
             !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
             goto blur_fail;
 
+        if (lh_compositor_window_set_visible(&c, glass_id, 0) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000000))
+            goto blur_fail;
+        if (lh_compositor_window_set_visible(&c, glass_id, 1) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
+            goto blur_fail;
         if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 0) != 0 ||
             lh_compositor_compose(&c) != 1 ||
             c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
