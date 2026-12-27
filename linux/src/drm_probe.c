@@ -1011,6 +1011,42 @@ static void desktop_button_set_consumed(DesktopInput *input,
         input->pointer_buttons_consumed[code / 8u] &= (uint8_t)~mask;
 }
 
+static int desktop_focus_next_application(DesktopInput *input)
+{
+    LhCompositor *compositor;
+    size_t current;
+    size_t i;
+
+    if (!input || !input->compositor || !input->protocol) {
+        errno = EINVAL;
+        return -1;
+    }
+    compositor = input->compositor;
+    if (!compositor->window_count)
+        return 0;
+
+    current = compositor->window_count - 1;
+    for (i = 0; i < compositor->window_count; ++i) {
+        if (compositor->windows[i].id == compositor->focused_id) {
+            current = i;
+            break;
+        }
+    }
+
+    for (i = 1; i <= compositor->window_count; ++i) {
+        size_t index = (current + i) % compositor->window_count;
+        const LhCompositorWindow *window = &compositor->windows[index];
+
+        if (!window->visible ||
+            desktop_is_shell_window(input, window->id))
+            continue;
+        if (lh_compositor_focus(compositor, window->id) != 0)
+            return -1;
+        return lh_protocol_server_sync_focus(input->protocol, compositor);
+    }
+    return 0;
+}
+
 static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
@@ -1064,9 +1100,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 g_stop_requested = 1;
             return 0;
         } else if (event->value == 1 && event->code == KEY_TAB) {
-            (void)lh_compositor_focus_next(input->compositor);
-            (void)lh_protocol_server_sync_focus(input->protocol,
-                                                input->compositor);
+            (void)desktop_focus_next_application(input);
             return 0;
         }
     } else if (event->kind == LH_INPUT_POINTER_REL ||
@@ -1235,7 +1269,9 @@ int lh_drm_desktop_input_self_test(void)
     LhProtocolServer protocol;
     DesktopInput input;
     LhInputEvent button;
+    LhInputEvent tab;
     uint32_t app_id = 0;
+    uint32_t second_app_id = 0;
     int pair[2] = {-1, -1};
     size_t i;
     unsigned int button_code;
@@ -1274,6 +1310,25 @@ int lh_drm_desktop_input_self_test(void)
     input.bar_window = shell.topbar_window;
     input.taskbar_window = shell.taskbar_window;
     input.sidebar_window = shell.sidebar_window;
+
+    if (lh_compositor_window_create(&compositor, 24, 120, 120, 100,
+                                    &second_app_id) != 0 ||
+        lh_compositor_focus(&compositor, app_id) != 0)
+        goto done;
+    memset(&tab, 0, sizeof(tab));
+    tab.kind = LH_INPUT_KEY;
+    tab.code = KEY_TAB;
+    tab.value = 1;
+    if (desktop_input_event(&tab, &input) != 0 ||
+        compositor.focused_id != second_app_id ||
+        desktop_is_shell_window(&input, compositor.focused_id))
+        goto done;
+    if (desktop_input_event(&tab, &input) != 0 ||
+        compositor.focused_id != app_id ||
+        protocol.focused_window_id != app_id)
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
 
     memset(&button, 0, sizeof(button));
     button.kind = LH_INPUT_POINTER_BUTTON;

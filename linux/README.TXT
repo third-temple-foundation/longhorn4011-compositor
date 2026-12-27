@@ -101,6 +101,7 @@ SURFACES
 - shell-owned surfaces consume pointer clicks without stealing application focus
 - all evdev pointer buttons retain press/release routing across shell and application surfaces
 - shell hits never steal focus; titlebar close consumes its matching release
+- Tab cycles visible application windows and never focuses shell-owned surfaces
 - no atomic KMS, multi-output, shell per-pixel glass material or blur
 - CPU composition remains unaccelerated; no GPU rendering path
 - fixed 64-window scene limit; up to 16 same-UID local clients
