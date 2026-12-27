@@ -39,8 +39,8 @@ int lh_surface_fill(LhSurface *surface, LhRect rect, uint32_t xrgb)
 
     if (!surface || !surface->pixels || surface->stride < surface->width)
         return -1;
-    right = (uint64_t)(rect.x < 0 ? 0 : rect.x) + rect.width;
-    bottom = (uint64_t)(rect.y < 0 ? 0 : rect.y) + rect.height;
+    right = (uint64_t)((int64_t)rect.x + (int64_t)rect.width < 0 ? 0 : (int64_t)rect.x + (int64_t)rect.width);
+    bottom = (uint64_t)((int64_t)rect.y + (int64_t)rect.height < 0 ? 0 : (int64_t)rect.y + (int64_t)rect.height);
     x0 = rect.x < 0 ? 0u : (uint32_t)rect.x;
     y0 = rect.y < 0 ? 0u : (uint32_t)rect.y;
     if (x0 > surface->width) x0 = surface->width;
