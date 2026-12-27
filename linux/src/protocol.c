@@ -72,13 +72,21 @@ static int client_queue_packet(LhProtocolClient *client,
                 pending->event_kind == message->event_kind &&
                 pending->event_code == message->event_code &&
                 pending->window_id == message->window_id) {
-                int64_t accumulated = (int64_t)pending->event_value +
-                                      message->event_value;
-                if (accumulated > INT32_MAX)
-                    accumulated = INT32_MAX;
-                if (accumulated < INT32_MIN)
-                    accumulated = INT32_MIN;
-                pending->event_value = (int32_t)accumulated;
+                if (message->event_kind == LH_INPUT_POINTER_REL) {
+                    int64_t accumulated =
+                        (int64_t)pending->event_value + message->event_value;
+                    if (accumulated > INT32_MAX)
+                        accumulated = INT32_MAX;
+                    if (accumulated < INT32_MIN)
+                        accumulated = INT32_MIN;
+                    pending->event_value = (int32_t)accumulated;
+                } else {
+                    /*
+                     * Absolute coordinates are samples, not deltas.
+                     * Keep the newest position when the queue is saturated.
+                     */
+                    pending->event_value = message->event_value;
+                }
                 pending->event_time_us = message->event_time_us;
                 pending->pointer_x = message->pointer_x;
                 pending->pointer_y = message->pointer_y;
@@ -189,6 +197,41 @@ int lh_protocol_queue_self_test(void)
     }
     if (client_queue_packet(&client, &message) != 0 ||
         client.output[client.output_head].event_value != INT32_MAX)
+        goto fail;
+
+    client.output_head = 0;
+    client.output_count = 0;
+    client.disconnect_pending = 0;
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 1; ++i) {
+        message.event_kind = LH_PROTOCOL_EVENT_FOCUS;
+        message.event_code = (uint32_t)i;
+        if (client_queue_packet(&client, &message) != 0)
+            goto fail;
+    }
+    message.event_kind = LH_INPUT_POINTER_ABS;
+    message.event_code = ABS_X;
+    message.event_value = 100;
+    message.event_time_us = 10;
+    message.pointer_x = 100;
+    message.pointer_y = 40;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+    message.event_value = 240;
+    message.event_time_us = 20;
+    message.pointer_x = 240;
+    message.pointer_y = 50;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+    last = (client.output_head + client.output_count - 1) %
+           LH_PROTOCOL_OUTPUT_QUEUE;
+    if (client.output[last].event_kind != LH_INPUT_POINTER_ABS ||
+        client.output[last].event_code != ABS_X ||
+        client.output[last].event_value != 240 ||
+        client.output[last].event_time_us != 20 ||
+        client.output[last].pointer_x != 240 ||
+        client.output[last].pointer_y != 50)
         goto fail;
 
     client.output_head = 0;
