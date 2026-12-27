@@ -1,4 +1,6 @@
 #include "lh_linux.h"
+#include "lh_compositor.h"
+#include "lh_input.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -590,6 +592,312 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
     result = 0;
 
 done:
+    display_cleanup(&display);
+    if (term_installed)
+        (void)sigaction(SIGTERM, &old_term, NULL);
+    if (int_installed)
+        (void)sigaction(SIGINT, &old_int, NULL);
+    if (resources)
+        drmModeFreeResources(resources);
+    return result;
+}
+
+
+typedef struct DesktopInput {
+    LhCompositor *compositor;
+    uint32_t primary_window;
+    uint32_t bar_window;
+    int32_t pointer_x;
+    int32_t pointer_y;
+} DesktopInput;
+
+static int desktop_input_event(const LhInputEvent *event, void *context)
+{
+    DesktopInput *input = context;
+
+    if (event->kind == LH_INPUT_KEY && event->value == 1) {
+        if (event->code == KEY_ESC) {
+            g_stop_requested = 1;
+        } else if (event->code == KEY_TAB) {
+            uint32_t next = input->compositor->focused_id ==
+                            input->primary_window
+                ? input->bar_window : input->primary_window;
+            (void)lh_compositor_focus(input->compositor, next);
+        }
+    } else if (event->kind == LH_INPUT_POINTER_REL) {
+        if (event->code == REL_X) {
+            int64_t next = (int64_t)input->pointer_x + event->value;
+            if (next < 0) next = 0;
+            if (next >= input->compositor->output.width)
+                next = input->compositor->output.width - 1;
+            input->pointer_x = (int32_t)next;
+        } else if (event->code == REL_Y) {
+            int64_t next = (int64_t)input->pointer_y + event->value;
+            if (next < 0) next = 0;
+            if (next >= input->compositor->output.height)
+                next = input->compositor->output.height - 1;
+            input->pointer_y = (int32_t)next;
+        }
+    } else if (event->kind == LH_INPUT_POINTER_BUTTON &&
+               event->code == BTN_LEFT && event->value == 1) {
+        uint32_t id = lh_compositor_hit_test(input->compositor,
+                                             input->pointer_x,
+                                             input->pointer_y);
+        if (id)
+            (void)lh_compositor_focus(input->compositor, id);
+    }
+    return 0;
+}
+
+static void copy_compositor_to_scanout(const LhCompositor *compositor,
+                                       DrmDisplay *display)
+{
+    uint32_t y;
+    size_t row_bytes = (size_t)compositor->output.width * sizeof(uint32_t);
+
+    for (y = 0; y < compositor->output.height; ++y) {
+        unsigned char *dst = (unsigned char *)display->map +
+                             (size_t)y * display->pitch;
+        const unsigned char *src =
+            (const unsigned char *)compositor->output.pixels +
+            (size_t)y * compositor->output.stride * sizeof(uint32_t);
+        memcpy(dst, src, row_bytes);
+    }
+}
+
+int lh_drm_compositor_run(const char *path)
+{
+    DrmDisplay display;
+    drmModeRes *resources = NULL;
+    DrmPick pick;
+    LhCompositor compositor;
+    LhInputDevice input_devices[LH_INPUT_MAX_DEVICES];
+    DesktopInput input;
+    uint64_t dumb_cap = 0;
+    uint64_t map_offset = 0;
+    uint32_t handles[4] = {0, 0, 0, 0};
+    uint32_t pitches[4] = {0, 0, 0, 0};
+    uint32_t offsets[4] = {0, 0, 0, 0};
+    uint32_t bar_height, panel_width, panel_height;
+    uint32_t panel_x, panel_y;
+    uint32_t bar_id = 0, panel_id = 0;
+    int input_count = 0;
+    int scene_ready = 0;
+    struct sigaction action;
+    struct sigaction old_int;
+    struct sigaction old_term;
+    int int_installed = 0;
+    int term_installed = 0;
+    int rc;
+    int result = 1;
+
+    memset(&display, 0, sizeof(display));
+    memset(&pick, 0, sizeof(pick));
+    memset(&compositor, 0, sizeof(compositor));
+    memset(&input, 0, sizeof(input));
+    memset(&action, 0, sizeof(action));
+    display.fd = -1;
+    display.map = MAP_FAILED;
+
+    if (!path || !*path) {
+        fprintf(stderr, "invalid DRM device path\\n");
+        return 2;
+    }
+
+    display.fd = open(path, O_RDWR | O_CLOEXEC);
+    if (display.fd < 0) {
+        fprintf(stderr, "open(%s): %s\\n", path, strerror(errno));
+        return 1;
+    }
+
+    g_stop_requested = 0;
+    action.sa_handler = on_signal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    if (sigaction(SIGINT, &action, &old_int) != 0) {
+        perror("sigaction(SIGINT)");
+        goto done;
+    }
+    int_installed = 1;
+    if (sigaction(SIGTERM, &action, &old_term) != 0) {
+        perror("sigaction(SIGTERM)");
+        goto done;
+    }
+    term_installed = 1;
+
+    rc = drmIsMaster(display.fd);
+    if (rc != 1) {
+        fprintf(stderr,
+                "DRM master required; switch to a dedicated Linux VT\\n");
+        goto done;
+    }
+    if (drmGetCap(display.fd, DRM_CAP_DUMB_BUFFER, &dumb_cap) != 0 ||
+        dumb_cap == 0) {
+        fprintf(stderr, "DRM dumb buffers are unavailable\\n");
+        goto done;
+    }
+
+    resources = drmModeGetResources(display.fd);
+    if (!resources || select_display(display.fd, resources, &pick) != 0) {
+        fprintf(stderr, "no usable connected DRM connector/CRTC\\n");
+        goto done;
+    }
+
+    display.crtc_id = pick.crtc_id;
+    display.connector_id = pick.connector_id;
+    display.old_crtc = drmModeGetCrtc(display.fd, display.crtc_id);
+    if (!display.old_crtc || save_old_connectors(&display, resources) != 0) {
+        perror("save current display state");
+        goto done;
+    }
+
+    rc = drmModeCreateDumbBuffer(display.fd, pick.mode.hdisplay,
+                                 pick.mode.vdisplay, 32, 0,
+                                 &display.handle, &display.pitch,
+                                 &display.size);
+    if (rc != 0) {
+        print_drm_error("create compositor dumb buffer", rc);
+        goto done;
+    }
+    if (display.pitch < pick.mode.hdisplay * 4u ||
+        (display.pitch % sizeof(uint32_t)) != 0 ||
+        display.size > SIZE_MAX ||
+        display.size < (uint64_t)display.pitch * pick.mode.vdisplay) {
+        fprintf(stderr, "invalid compositor scanout geometry\\n");
+        goto done;
+    }
+
+    rc = drmModeMapDumbBuffer(display.fd, display.handle, &map_offset);
+    if (rc != 0) {
+        print_drm_error("map compositor dumb buffer", rc);
+        goto done;
+    }
+    if ((uint64_t)(off_t)map_offset != map_offset) {
+        fprintf(stderr, "DRM map offset exceeds off_t range\\n");
+        goto done;
+    }
+    display.map = mmap(NULL, (size_t)display.size,
+                       PROT_READ | PROT_WRITE, MAP_SHARED,
+                       display.fd, (off_t)map_offset);
+    if (display.map == MAP_FAILED) {
+        perror("mmap compositor dumb buffer");
+        goto done;
+    }
+
+    if (lh_compositor_init(&compositor, pick.mode.hdisplay,
+                           pick.mode.vdisplay,
+                           UINT32_C(0x00131b24)) != 0) {
+        fprintf(stderr, "initialize compositor scene failed\\n");
+        goto done;
+    }
+    scene_ready = 1;
+
+    bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay : 32;
+    panel_width = pick.mode.hdisplay * 2u / 3u;
+    panel_height = pick.mode.vdisplay * 2u / 3u;
+    if (panel_width < 160) panel_width = pick.mode.hdisplay;
+    if (panel_height < 120) panel_height = pick.mode.vdisplay;
+    if (panel_width > pick.mode.hdisplay) panel_width = pick.mode.hdisplay;
+    if (panel_height > pick.mode.vdisplay - bar_height)
+        panel_height = pick.mode.vdisplay - bar_height;
+    panel_x = (pick.mode.hdisplay - panel_width) / 2u;
+    panel_y = bar_height + (pick.mode.vdisplay - bar_height - panel_height) / 2u;
+
+    if (lh_compositor_window_create(&compositor, 0, 0,
+                                    pick.mode.hdisplay, bar_height,
+                                    &bar_id) != 0 ||
+        lh_compositor_window_create(&compositor, (int32_t)panel_x,
+                                    (int32_t)panel_y, panel_width,
+                                    panel_height, &panel_id) != 0) {
+        fprintf(stderr, "create initial desktop windows failed\\n");
+        goto done;
+    }
+    if (lh_surface_fill(lh_compositor_window_surface(&compositor, bar_id),
+                        (LhRect){0, 0, pick.mode.hdisplay, bar_height},
+                        UINT32_C(0x002d4963)) != 0 ||
+        lh_surface_fill(lh_compositor_window_surface(&compositor, panel_id),
+                        (LhRect){0, 0, panel_width, panel_height},
+                        UINT32_C(0x00c6cbd1)) != 0 ||
+        lh_compositor_window_damage(&compositor, bar_id,
+                                    (LhRect){0, 0, pick.mode.hdisplay,
+                                             bar_height}) != 0 ||
+        lh_compositor_window_damage(&compositor, panel_id,
+                                    (LhRect){0, 0, panel_width,
+                                             panel_height}) != 0 ||
+        lh_compositor_focus(&compositor, panel_id) != 0) {
+        fprintf(stderr, "initialize desktop scene failed\\n");
+        goto done;
+    }
+
+    handles[0] = display.handle;
+    pitches[0] = display.pitch;
+    offsets[0] = 0;
+    rc = drmModeAddFB2(display.fd, pick.mode.hdisplay, pick.mode.vdisplay,
+                       DRM_FORMAT_XRGB8888, handles, pitches, offsets,
+                       &display.fb_id, 0);
+    if (rc != 0) {
+        print_drm_error("drmModeAddFB2(compositor)", rc);
+        goto done;
+    }
+
+    (void)lh_compositor_compose(&compositor);
+    copy_compositor_to_scanout(&compositor, &display);
+
+    if (g_stop_requested) {
+        result = 0;
+        goto done;
+    }
+    rc = drmModeSetCrtc(display.fd, display.crtc_id, display.fb_id, 0, 0,
+                        &display.connector_id, 1, &pick.mode);
+    if (rc != 0) {
+        print_drm_error("activate compositor scanout", rc);
+        goto done;
+    }
+    display.modeset_active = 1;
+
+    input.compositor = &compositor;
+    input.primary_window = panel_id;
+    input.bar_window = bar_id;
+    input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
+    input.pointer_y = (int32_t)(pick.mode.vdisplay / 2u);
+    input_count = lh_input_discover(input_devices, LH_INPUT_MAX_DEVICES);
+    if (input_count < 0) {
+        perror("evdev discovery");
+        input_count = 0;
+    }
+
+    printf("LONGHORN_NATIVE_COMPOSITOR=ACTIVE\\n");
+    printf("MODE=%s %ux%u @ %uHz\\n", pick.mode.name,
+           pick.mode.hdisplay, pick.mode.vdisplay, pick.mode.vrefresh);
+    printf("INPUT_DEVICES=%d\\n", input_count);
+    puts("ESC exits; TAB switches focus; left click raises a window.");
+    fflush(stdout);
+
+    while (!g_stop_requested) {
+        int events = lh_input_poll(input_devices, (size_t)input_count,
+                                   16, desktop_input_event, &input);
+        int damaged;
+
+        if (events < 0) {
+            perror("evdev poll");
+            break;
+        }
+        damaged = lh_compositor_compose(&compositor);
+        if (damaged < 0) {
+            fprintf(stderr, "compositor render failed\\n");
+            break;
+        }
+        if (damaged > 0)
+            copy_compositor_to_scanout(&compositor, &display);
+    }
+
+    result = 0;
+
+done:
+    if (input_count > 0)
+        lh_input_devices_close(input_devices, (size_t)input_count);
+    if (scene_ready)
+        lh_compositor_destroy(&compositor);
     display_cleanup(&display);
     if (term_installed)
         (void)sigaction(SIGTERM, &old_term, NULL);
