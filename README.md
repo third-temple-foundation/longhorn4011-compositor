@@ -10,7 +10,7 @@ Pure C99 Win32 desktop compositor built from reverse-engineered **Windows Longho
 5. **Authentic Build 4011 Cursors & System Sounds:** 5 real `.cur` cursors and 5 real `.wav` system sounds carved straight from Build 4011 `INSTALL.WIM`, played via dynamically loaded `winmm.dll!PlaySoundA`.
 <img width="1280" height="698" alt="image" src="https://github.com/user-attachments/assets/d1740aab-1528-4e7e-a4ee-210eaa18db92" />
 
-## Run on Windows 11 (PowerShell 5.1)
+## Run on PowerShell 5.1
 ```powershell
 .\bin\lh_compositor.exe
 ```
