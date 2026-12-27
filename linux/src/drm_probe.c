@@ -1058,6 +1058,20 @@ static int desktop_is_shell_window(const DesktopInput *input,
          window_id == input->shell->launcher_window);
 }
 
+static void desktop_test_set_device_key(LhInputDevice *device,
+                                         uint16_t code, int pressed)
+{
+    uint8_t mask;
+
+    if (!device || code > KEY_MAX)
+        return;
+    mask = (uint8_t)(1u << (code % 8u));
+    if (pressed)
+        device->decoder.key_state[code / 8u] |= mask;
+    else
+        device->decoder.key_state[code / 8u] &= (uint8_t)~mask;
+}
+
 static int desktop_input_key_is_down(const DesktopInput *input,
                                       uint16_t code)
 {
@@ -1787,22 +1801,22 @@ int lh_drm_desktop_input_self_test(void)
         key.kind = LH_INPUT_KEY;
         key.code = KEY_B;
         key.value = 1;
-        key_state_set(&aggregate_devices[0].decoder, KEY_B, 1);
+        desktop_test_set_device_key(&aggregate_devices[0], KEY_B, 1);
         if (desktop_input_event(&key, &input) != 0 ||
             input.key_targets[KEY_B] != app_id ||
             protocol.clients[0].output_count != 2)
             goto done;
-        key_state_set(&aggregate_devices[1].decoder, KEY_B, 1);
+        desktop_test_set_device_key(&aggregate_devices[1], KEY_B, 1);
         if (desktop_input_event(&key, &input) != 0 ||
             protocol.clients[0].output_count != 2)
             goto done;
-        key_state_set(&aggregate_devices[0].decoder, KEY_B, 0);
+        desktop_test_set_device_key(&aggregate_devices[0], KEY_B, 0);
         key.value = 0;
         if (desktop_input_event(&key, &input) != 0 ||
             input.key_targets[KEY_B] != app_id ||
             protocol.clients[0].output_count != 2)
             goto done;
-        key_state_set(&aggregate_devices[1].decoder, KEY_B, 0);
+        desktop_test_set_device_key(&aggregate_devices[1], KEY_B, 0);
         if (desktop_input_event(&key, &input) != 0 ||
             input.key_targets[KEY_B] != 0 ||
             protocol.clients[0].output_count != 3 ||
@@ -1824,22 +1838,22 @@ int lh_drm_desktop_input_self_test(void)
         multi_button.value = 1;
         input.pointer_x = 320;
         input.pointer_y = 200;
-        key_state_set(&aggregate_devices[0].decoder, BTN_LEFT, 1);
+        desktop_test_set_device_key(&aggregate_devices[0], BTN_LEFT, 1);
         if (desktop_input_event(&multi_button, &input) != 0 ||
             input.pointer_button_targets[BTN_LEFT] != app_id ||
             protocol.clients[0].output_count != 1)
             goto done;
-        key_state_set(&aggregate_devices[1].decoder, BTN_LEFT, 1);
+        desktop_test_set_device_key(&aggregate_devices[1], BTN_LEFT, 1);
         if (desktop_input_event(&multi_button, &input) != 0 ||
             protocol.clients[0].output_count != 1)
             goto done;
-        key_state_set(&aggregate_devices[0].decoder, BTN_LEFT, 0);
+        desktop_test_set_device_key(&aggregate_devices[0], BTN_LEFT, 0);
         multi_button.value = 0;
         if (desktop_input_event(&multi_button, &input) != 0 ||
             input.pointer_button_targets[BTN_LEFT] != app_id ||
             protocol.clients[0].output_count != 1)
             goto done;
-        key_state_set(&aggregate_devices[1].decoder, BTN_LEFT, 0);
+        desktop_test_set_device_key(&aggregate_devices[1], BTN_LEFT, 0);
         if (desktop_input_event(&multi_button, &input) != 0 ||
             input.pointer_button_targets[BTN_LEFT] != 0 ||
             protocol.clients[0].output_count != 2 ||
