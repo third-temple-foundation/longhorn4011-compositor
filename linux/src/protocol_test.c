@@ -1,0 +1,157 @@
+#include "lh_client.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static void child_pause(void)
+{
+    struct timespec delay = {0, 50000000L};
+    (void)nanosleep(&delay, NULL);
+}
+
+static void protocol_test_child(void)
+{
+    LhClient client;
+    uint32_t x, y;
+    int seals;
+
+    if (lh_client_connect(&client) != 0)
+        _exit(10);
+    if (lh_client_window_create(&client, 2, 3, 8, 6) != 0)
+        _exit(11);
+
+    seals = fcntl(client.memfd, F_GET_SEALS);
+    if (seals < 0 ||
+        (seals & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) !=
+            (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
+        _exit(12);
+    if (ftruncate(client.memfd, 0) == 0)
+        _exit(13);
+
+    for (y = 0; y < client.height; ++y)
+        for (x = 0; x < client.width; ++x)
+            client.pixels[(size_t)y * client.width + x] =
+                UINT32_C(0x00123456);
+    if (lh_client_present(&client,
+                          (LhRect){0, 0, client.width, client.height}) != 0)
+        _exit(14);
+    if (lh_client_move(&client, 4, 5) != 0)
+        _exit(15);
+
+    child_pause();
+    if (lh_client_window_destroy(&client) != 0)
+        _exit(16);
+    lh_client_close(&client);
+    _exit(0);
+}
+
+int lh_protocol_self_test(void)
+{
+    char runtime_dir[] = "/tmp/lh-protocol-test-XXXXXX";
+    char *old_runtime = NULL;
+    const char *old_value = getenv("XDG_RUNTIME_DIR");
+    LhProtocolServer server;
+    LhCompositor compositor;
+    pid_t child = -1;
+    int status = 0;
+    int child_done = 0;
+    int saw_create = 0;
+    int saw_present = 0;
+    int saw_move = 0;
+    int result = 1;
+    unsigned int attempt;
+
+    memset(&compositor, 0, sizeof(compositor));
+    lh_protocol_server_init(&server);
+    if (old_value) {
+        old_runtime = strdup(old_value);
+        if (!old_runtime)
+            return 1;
+    }
+    if (!mkdtemp(runtime_dir) || chmod(runtime_dir, 0700) != 0)
+        goto done;
+    if (setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0)
+        goto done;
+    if (lh_compositor_init(&compositor, 32, 24,
+                           UINT32_C(0x00000000)) != 0)
+        goto done;
+    if (lh_protocol_server_open(&server) != 0)
+        goto done;
+
+    child = fork();
+    if (child < 0)
+        goto done;
+    if (child == 0) {
+        close(server.fd);
+        protocol_test_child();
+    }
+
+    for (attempt = 0; attempt < 2000; ++attempt) {
+        struct timespec delay = {0, 1000000L};
+        int32_t x, y;
+        uint32_t width, height;
+
+        if (lh_protocol_server_dispatch(&server, &compositor) < 0)
+            goto done;
+        if (compositor.window_count == 1) {
+            uint32_t id = compositor.windows[0].id;
+            LhSurface *surface = lh_compositor_window_surface(&compositor, id);
+            if (lh_compositor_window_get_geometry(&compositor, id,
+                                                  &x, &y, &width,
+                                                  &height) == 0) {
+                if (x == 2 && y == 3 && width == 8 && height == 6)
+                    saw_create = 1;
+                if (x == 4 && y == 5)
+                    saw_move = 1;
+            }
+            if (surface && surface->pixels[0] == UINT32_C(0x00123456))
+                saw_present = 1;
+        }
+        if (waitpid(child, &status, WNOHANG) == child) {
+            child_done = 1;
+            break;
+        }
+        (void)nanosleep(&delay, NULL);
+    }
+
+    if (!child_done) {
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        child = -1;
+        goto done;
+    }
+    child = -1;
+    for (attempt = 0; attempt < 100 && compositor.window_count; ++attempt) {
+        struct timespec delay = {0, 1000000L};
+        if (lh_protocol_server_dispatch(&server, &compositor) < 0)
+            goto done;
+        (void)nanosleep(&delay, NULL);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
+        !saw_create || !saw_present || !saw_move ||
+        compositor.window_count != 0)
+        goto done;
+    result = 0;
+
+done:
+    if (child > 0) {
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, NULL, 0);
+    }
+    lh_protocol_server_close(&server, &compositor);
+    lh_compositor_destroy(&compositor);
+    if (old_runtime)
+        (void)setenv("XDG_RUNTIME_DIR", old_runtime, 1);
+    else
+        (void)unsetenv("XDG_RUNTIME_DIR");
+    free(old_runtime);
+    (void)rmdir(runtime_dir);
+    return result;
+}
