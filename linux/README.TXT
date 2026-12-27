@@ -40,6 +40,7 @@ DISPLAY PATH
 DRM/KMS -> two dumb buffers -> mmap -> XRGB8888 software compositor
 -> dirty back-buffer copy -> page-flip event -> scanout
 Dumb buffers are CPU-renderable scanout allocations, not GPU acceleration.
+The single-output selector refuses to displace another connector from a busy CRTC.
 
 INPUT PATH
 ----------

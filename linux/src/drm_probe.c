@@ -224,53 +224,120 @@ static int select_mode(const drmModeConnector *connector, drmModeModeInfo *out)
     return 0;
 }
 
+static int crtc_has_other_connector(int fd,
+                                      const drmModeRes *resources,
+                                      uint32_t crtc_id,
+                                      uint32_t selected_connector_id)
+{
+    int i;
+
+    for (i = 0; i < resources->count_connectors; ++i) {
+        drmModeConnector *connector;
+        drmModeEncoder *encoder;
+        int in_use = 0;
+
+        if (resources->connectors[i] == selected_connector_id)
+            continue;
+        connector = drmModeGetConnector(fd, resources->connectors[i]);
+        if (!connector)
+            continue;
+        if (connector->encoder_id != 0) {
+            encoder = drmModeGetEncoder(fd, connector->encoder_id);
+            if (encoder) {
+                in_use = encoder->crtc_id == crtc_id;
+                drmModeFreeEncoder(encoder);
+            }
+        }
+        drmModeFreeConnector(connector);
+        if (in_use)
+            return 1;
+    }
+    return 0;
+}
+
+static int choose_free_crtc_index(uint32_t possible_crtcs,
+                                  uint32_t busy_crtcs,
+                                  int crtc_count)
+{
+    int index;
+
+    if (crtc_count < 0)
+        return -1;
+    if (crtc_count > 32)
+        crtc_count = 32;
+    for (index = 0; index < crtc_count; ++index) {
+        uint32_t mask = UINT32_C(1) << (unsigned int)index;
+        if ((possible_crtcs & mask) && !(busy_crtcs & mask))
+            return index;
+    }
+    return -1;
+}
+
+int lh_drm_crtc_selection_self_test(void)
+{
+    if (choose_free_crtc_index(UINT32_C(0x0f), UINT32_C(0x05), 4) != 1 ||
+        choose_free_crtc_index(UINT32_C(0x03), UINT32_C(0x03), 2) != -1 ||
+        choose_free_crtc_index(UINT32_C(0x80000000), 0, 32) != 31 ||
+        choose_free_crtc_index(UINT32_MAX, UINT32_MAX, 32) != -1 ||
+        choose_free_crtc_index(UINT32_C(0x80000000), 0, 31) != -1 ||
+        choose_free_crtc_index(UINT32_MAX, 0, 0) != -1)
+        return 1;
+    return 0;
+}
+
 static int select_crtc_for_connector(int fd,
                                      const drmModeRes *resources,
                                      const drmModeConnector *connector,
                                      uint32_t *out_crtc_id)
 {
     drmModeEncoder *encoder;
+    uint32_t busy_crtcs = 0;
     int i;
-    int fallback = -1;
+
+    if (!resources || !connector || !out_crtc_id ||
+        resources->count_crtcs < 0 || resources->count_crtcs > 32) {
+        errno = EINVAL;
+        return -1;
+    }
 
     if (connector->encoder_id != 0) {
         encoder = drmModeGetEncoder(fd, connector->encoder_id);
         if (encoder) {
             int active_index = crtc_index(resources, encoder->crtc_id);
+            uint32_t active_crtc = encoder->crtc_id;
             drmModeFreeEncoder(encoder);
-            if (active_index >= 0) {
-                *out_crtc_id = resources->crtcs[active_index];
+            if (active_index >= 0 &&
+                !crtc_has_other_connector(fd, resources, active_crtc,
+                                          connector->connector_id)) {
+                *out_crtc_id = active_crtc;
                 return 0;
             }
         }
     }
 
+    for (i = 0; i < resources->count_crtcs; ++i) {
+        if (crtc_is_in_use(fd, resources, resources->crtcs[i]))
+            busy_crtcs |= UINT32_C(1) << (unsigned int)i;
+    }
+
     for (i = 0; i < connector->count_encoders; ++i) {
-        int crtc;
+        int free_index;
         encoder = drmModeGetEncoder(fd, connector->encoders[i]);
         if (!encoder)
             continue;
 
-        for (crtc = 0; crtc < resources->count_crtcs && crtc < 32; ++crtc) {
-            if ((encoder->possible_crtcs & (1u << crtc)) == 0)
-                continue;
-
-            if (!crtc_is_in_use(fd, resources, resources->crtcs[crtc])) {
-                *out_crtc_id = resources->crtcs[crtc];
-                drmModeFreeEncoder(encoder);
-                return 0;
-            }
-            if (fallback < 0)
-                fallback = crtc;
-        }
+        free_index = choose_free_crtc_index(encoder->possible_crtcs,
+                                            busy_crtcs,
+                                            resources->count_crtcs);
         drmModeFreeEncoder(encoder);
+        if (free_index >= 0) {
+            *out_crtc_id = resources->crtcs[free_index];
+            return 0;
+        }
     }
 
-    if (fallback >= 0) {
-        *out_crtc_id = resources->crtcs[fallback];
-        return 0;
-    }
-
+    /* Never steal a CRTC that is still routed to another connector. */
+    errno = EBUSY;
     return -1;
 }
 

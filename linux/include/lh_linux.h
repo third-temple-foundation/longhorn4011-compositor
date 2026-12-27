@@ -6,6 +6,7 @@
 int lh_drm_self_test(void);
 int lh_drm_scanout_copy_self_test(void);
 int lh_drm_double_buffer_self_test(void);
+int lh_drm_crtc_selection_self_test(void);
 int lh_drm_desktop_input_self_test(void);
 int lh_drm_probe(const char *path);
 int lh_drm_modeset_test(const char *path, unsigned int seconds);
