@@ -492,6 +492,10 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         goto done;
     }
 
+    if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
+        fprintf(stderr, "selected display mode is too small\\n");
+        goto done;
+    }
     display.crtc_id = pick.crtc_id;
     display.connector_id = pick.connector_id;
     display.old_crtc = drmModeGetCrtc(display.fd, display.crtc_id);
@@ -700,13 +704,13 @@ int lh_drm_compositor_run(const char *path)
     display.map = MAP_FAILED;
 
     if (!path || !*path) {
-        fprintf(stderr, "invalid DRM device path\\n");
+        fprintf(stderr, "invalid DRM device path\n");
         return 2;
     }
 
     display.fd = open(path, O_RDWR | O_CLOEXEC);
     if (display.fd < 0) {
-        fprintf(stderr, "open(%s): %s\\n", path, strerror(errno));
+        fprintf(stderr, "open(%s): %s\n", path, strerror(errno));
         return 1;
     }
 
@@ -728,18 +732,18 @@ int lh_drm_compositor_run(const char *path)
     rc = drmIsMaster(display.fd);
     if (rc != 1) {
         fprintf(stderr,
-                "DRM master required; switch to a dedicated Linux VT\\n");
+                "DRM master required; switch to a dedicated Linux VT\n");
         goto done;
     }
     if (drmGetCap(display.fd, DRM_CAP_DUMB_BUFFER, &dumb_cap) != 0 ||
         dumb_cap == 0) {
-        fprintf(stderr, "DRM dumb buffers are unavailable\\n");
+        fprintf(stderr, "DRM dumb buffers are unavailable\n");
         goto done;
     }
 
     resources = drmModeGetResources(display.fd);
     if (!resources || select_display(display.fd, resources, &pick) != 0) {
-        fprintf(stderr, "no usable connected DRM connector/CRTC\\n");
+        fprintf(stderr, "no usable connected DRM connector/CRTC\n");
         goto done;
     }
 
@@ -763,7 +767,7 @@ int lh_drm_compositor_run(const char *path)
         (display.pitch % sizeof(uint32_t)) != 0 ||
         display.size > SIZE_MAX ||
         display.size < (uint64_t)display.pitch * pick.mode.vdisplay) {
-        fprintf(stderr, "invalid compositor scanout geometry\\n");
+        fprintf(stderr, "invalid compositor scanout geometry\n");
         goto done;
     }
 
@@ -773,7 +777,7 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     if ((uint64_t)(off_t)map_offset != map_offset) {
-        fprintf(stderr, "DRM map offset exceeds off_t range\\n");
+        fprintf(stderr, "DRM map offset exceeds off_t range\n");
         goto done;
     }
     display.map = mmap(NULL, (size_t)display.size,
@@ -787,12 +791,14 @@ int lh_drm_compositor_run(const char *path)
     if (lh_compositor_init(&compositor, pick.mode.hdisplay,
                            pick.mode.vdisplay,
                            UINT32_C(0x00131b24)) != 0) {
-        fprintf(stderr, "initialize compositor scene failed\\n");
+        fprintf(stderr, "initialize compositor scene failed\n");
         goto done;
     }
     scene_ready = 1;
 
-    bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay : 32;
+    bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay / 4u : 32u;
+    if (bar_height == 0)
+        bar_height = 1;
     panel_width = pick.mode.hdisplay * 2u / 3u;
     panel_height = pick.mode.vdisplay * 2u / 3u;
     if (panel_width < 160) panel_width = pick.mode.hdisplay;
@@ -809,7 +815,7 @@ int lh_drm_compositor_run(const char *path)
         lh_compositor_window_create(&compositor, (int32_t)panel_x,
                                     (int32_t)panel_y, panel_width,
                                     panel_height, &panel_id) != 0) {
-        fprintf(stderr, "create initial desktop windows failed\\n");
+        fprintf(stderr, "create initial desktop windows failed\n");
         goto done;
     }
     if (lh_surface_fill(lh_compositor_window_surface(&compositor, bar_id),
@@ -825,7 +831,7 @@ int lh_drm_compositor_run(const char *path)
                                     (LhRect){0, 0, panel_width,
                                              panel_height}) != 0 ||
         lh_compositor_focus(&compositor, panel_id) != 0) {
-        fprintf(stderr, "initialize desktop scene failed\\n");
+        fprintf(stderr, "initialize desktop scene failed\n");
         goto done;
     }
 
@@ -866,10 +872,10 @@ int lh_drm_compositor_run(const char *path)
         input_count = 0;
     }
 
-    printf("LONGHORN_NATIVE_COMPOSITOR=ACTIVE\\n");
-    printf("MODE=%s %ux%u @ %uHz\\n", pick.mode.name,
+    printf("LONGHORN_NATIVE_COMPOSITOR=ACTIVE\n");
+    printf("MODE=%s %ux%u @ %uHz\n", pick.mode.name,
            pick.mode.hdisplay, pick.mode.vdisplay, pick.mode.vrefresh);
-    printf("INPUT_DEVICES=%d\\n", input_count);
+    printf("INPUT_DEVICES=%d\n", input_count);
     puts("ESC exits; TAB switches focus; left click raises a window.");
     fflush(stdout);
 
@@ -884,7 +890,7 @@ int lh_drm_compositor_run(const char *path)
         }
         damaged = lh_compositor_compose(&compositor);
         if (damaged < 0) {
-            fprintf(stderr, "compositor render failed\\n");
+            fprintf(stderr, "compositor render failed\n");
             break;
         }
         if (damaged > 0)
