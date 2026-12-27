@@ -20,6 +20,19 @@ static void client_init(LhClient *client)
     client->memfd = -1;
 }
 
+static void client_release_local(LhClient *client)
+{
+    if (!client)
+        return;
+    if (client->pixels && client->map_size)
+        (void)munmap(client->pixels, client->map_size);
+    if (client->memfd >= 0)
+        close(client->memfd);
+    if (client->fd >= 0)
+        close(client->fd);
+    client_init(client);
+}
+
 static int64_t monotonic_ms(void)
 {
     struct timespec now;
@@ -228,11 +241,15 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         }
         if (message->magic != LH_PROTOCOL_MAGIC ||
             message->version != LH_PROTOCOL_VERSION) {
+            close(client->fd);
+            client->fd = -1;
             errno = EPROTO;
             return -1;
         }
         if (message->type == LH_PROTOCOL_EVENT) {
             if (message->window_id != client->window_id) {
+                close(client->fd);
+                client->fd = -1;
                 errno = EPROTO;
                 return -1;
             }
@@ -241,6 +258,8 @@ static int transact(LhClient *client, LhProtocolMessage *message,
             continue;
         }
         if (message->type != expected_type) {
+            close(client->fd);
+            client->fd = -1;
             errno = EPROTO;
             return -1;
         }
@@ -580,17 +599,19 @@ int lh_client_window_destroy(LhClient *client)
 {
     LhProtocolMessage message;
 
-    if (!client || client->fd < 0 || !client->window_id) {
+    if (!client || !client->window_id) {
         errno = EINVAL;
         return -1;
     }
-    memset(&message, 0, sizeof(message));
-    message.magic = LH_PROTOCOL_MAGIC;
-    message.version = LH_PROTOCOL_VERSION;
-    message.type = LH_PROTOCOL_DESTROY;
-    message.window_id = client->window_id;
-    if (transact(client, &message, -1) != 0)
-        return -1;
+    if (client->fd >= 0) {
+        memset(&message, 0, sizeof(message));
+        message.magic = LH_PROTOCOL_MAGIC;
+        message.version = LH_PROTOCOL_VERSION;
+        message.type = LH_PROTOCOL_DESTROY;
+        message.window_id = client->window_id;
+        if (transact(client, &message, -1) != 0)
+            return -1;
+    }
 
     if (client->pixels && client->map_size)
         (void)munmap(client->pixels, client->map_size);
@@ -609,13 +630,7 @@ void lh_client_close(LhClient *client)
 {
     if (!client)
         return;
-    if (client->window_id)
+    if (client->window_id && client->fd >= 0)
         (void)lh_client_window_destroy(client);
-    if (client->pixels && client->map_size)
-        (void)munmap(client->pixels, client->map_size);
-    if (client->memfd >= 0)
-        close(client->memfd);
-    if (client->fd >= 0)
-        close(client->fd);
-    client_init(client);
+    client_release_local(client);
 }
