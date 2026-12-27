@@ -58,6 +58,9 @@ int lh_compositor_damage(LhCompositor *compositor, LhRect screen_damage);
 int lh_compositor_cursor_move(LhCompositor *compositor, int32_t x, int32_t y);
 int lh_compositor_cursor_set_visible(LhCompositor *compositor, int visible);
 int lh_compositor_compose(LhCompositor *compositor);
+int lh_compositor_compose_damage(LhCompositor *compositor,
+                                 LhRect *damage, size_t capacity,
+                                 int *full_damage);
 int lh_compositor_self_test(void);
 
 #endif
