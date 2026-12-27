@@ -4,6 +4,7 @@ LONGHORN 4011 PLEX — LINUX NATIVE PORT
 STATUS
 ------
 NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
+DOUBLE-BUFFER EVENT-DRIVEN LEGACY KMS PAGE FLIPS.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 DIRTY-RECTANGLE DRM SCANOUT COPY WITH PITCH/BOUNDS CHECKS.
@@ -36,7 +37,8 @@ replace the Linux kernel or ship its own GPU kernel driver.
 
 DISPLAY PATH
 ------------
-DRM/KMS -> dumb buffer -> mmap -> XRGB8888 software compositor -> scanout
+DRM/KMS -> two dumb buffers -> mmap -> XRGB8888 software compositor
+-> dirty back-buffer copy -> page-flip event -> scanout
 Dumb buffers are CPU-renderable scanout allocations, not GPU acceleration.
 
 INPUT PATH
@@ -80,12 +82,15 @@ SURFACES
 - persistent vertical XRGB wallpaper gradient; repaint survives all damage updates
 - damage rectangles with bounded queue and full-frame overflow fallback
 - compositor returns the exact rendered damage snapshot to the scanout path
-- DRM copies only damaged rows and columns into the dumb scanout buffer
+- DRM copies only damaged rows and columns into the non-scanning buffer
+- one page flip may be pending; the buffer is reused only after its event
 - scanout copy validates output bounds, pitch and mapped buffer size
+- page-flip completion is drained before VT release and display restoration
 - XRGB opaque surfaces remain the default for existing clients
 - opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
 - shell taskbar, sidebar and launcher use translucent opacity values
-- no shell per-pixel glass material, blur, GPU acceleration or vblank sync
+- no atomic KMS, multi-output, shell per-pixel glass material or blur
+- CPU composition remains unaccelerated; no GPU rendering path
 - fixed 64-window scene limit; up to 16 same-UID local clients
 - server-side titlebars and close controls for application windows
 - cooperative close events delivered to owning client processes
@@ -164,9 +169,16 @@ on return, and restores its scanout. Normal exit restores the previous
 CRTC and terminal modes. If DRM master cannot be reacquired, display
 restoration is not guaranteed; the error is reported.
 
-The session uses one dumb scanout buffer and CPU rendering. No page
-flipping or vblank synchronization is implemented. Use SIGINT/ESC for
-normal shutdown.
+The session allocates two dumb scanout buffers and uses legacy
+drmModePageFlip with completion events. Dirty regions are copied only to
+the non-scanning buffer. A pending flip blocks further composition until
+the old front buffer is safe to reuse. VT release waits for a pending flip;
+VT acquire synchronizes both buffers before restoring scanout.
+
+This is legacy page flipping, not atomic KMS. The CI test validates buffer
+copy bounds and flip state transitions, but does not emulate a DRM driver.
+Real page-flip, vblank and VT behavior still require a physical DRM/KMS
+device. Use SIGINT/ESC for normal shutdown.
 
 DRM INSPECTION
 -------------
@@ -189,15 +201,15 @@ NOT IMPLEMENTED
 ---------------
 - clipboard, text input and application lifecycle manager
 - shell per-pixel glass materials, blur and full Plex glass effects
-- atomic KMS, page flipping, vblank scheduling and multi-output layout
+- atomic KMS and multi-output layout
 - GPU acceleration
 - verified hardware operation on a physical DRM/KMS device
 
 NEXT
 ----
 1. Add more hotplug, VT handoff and real-device regression tests.
-2. Add atomic KMS page flipping and vblank scheduling.
-3. Add multiple outputs, clipboard, text input and full Plex glass presentation.
+2. Add atomic KMS and multiple outputs.
+3. Add clipboard, text input and full Plex glass presentation.
 
 VERIFICATION BOUNDARY
 ---------------------

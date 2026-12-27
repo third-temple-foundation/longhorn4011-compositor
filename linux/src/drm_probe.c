@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/inotify.h>
+#include <poll.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -40,13 +41,31 @@ typedef struct DrmDisplay {
     uint32_t pitch;
     uint64_t size;
     void *map;
+    uint32_t back_fb_id;
+    uint32_t back_handle;
+    uint32_t back_pitch;
+    uint64_t back_size;
+    void *back_map;
+    unsigned int front_buffer;
+    unsigned int pending_buffer;
+    unsigned int page_flip_pending;
     int modeset_active;
 } DrmDisplay;
 
+static int copy_compositor_to_scanout_buffer(const LhCompositor *compositor,
+                                              void *map, uint32_t pitch,
+                                              uint64_t size,
+                                              const LhRect *damage,
+                                              size_t damage_count);
 static int copy_compositor_to_scanout(const LhCompositor *compositor,
                                       DrmDisplay *display,
                                       const LhRect *damage,
                                       size_t damage_count);
+static void page_flip_handler(int fd, unsigned int sequence,
+                              unsigned int seconds,
+                              unsigned int microseconds, void *user_data);
+static int dispatch_page_flip(DrmDisplay *display,
+                              drmEventContext *event_context, int timeout_ms);
 
 static volatile sig_atomic_t g_stop_requested;
 static volatile sig_atomic_t g_vt_release_requested;
@@ -68,6 +87,53 @@ static void on_vt_acquire(int signo)
 {
     (void)signo;
     g_vt_acquire_requested = 1;
+}
+
+static void page_flip_handler(int fd, unsigned int sequence,
+                              unsigned int seconds,
+                              unsigned int microseconds, void *user_data)
+{
+    DrmDisplay *display = user_data;
+
+    (void)fd;
+    (void)sequence;
+    (void)seconds;
+    (void)microseconds;
+    if (!display || !display->page_flip_pending)
+        return;
+    display->front_buffer = display->pending_buffer;
+    display->page_flip_pending = 0;
+}
+
+static int dispatch_page_flip(DrmDisplay *display,
+                              drmEventContext *event_context, int timeout_ms)
+{
+    struct pollfd descriptor;
+    int rc;
+
+    if (!display || !event_context || timeout_ms < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!display->page_flip_pending)
+        return 0;
+    descriptor.fd = display->fd;
+    descriptor.events = POLLIN;
+    descriptor.revents = 0;
+    do {
+        rc = poll(&descriptor, 1, timeout_ms);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0)
+        return -1;
+    if (rc == 0)
+        return 0;
+    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = EIO;
+        return -1;
+    }
+    if (descriptor.revents & POLLIN)
+        return drmHandleEvent(display->fd, event_context);
+    return 0;
 }
 
 static void print_drm_error(const char *operation, int rc)
@@ -336,6 +402,7 @@ int lh_drm_scanout_copy_self_test(void)
     DrmDisplay display;
     uint32_t source[HEIGHT * SOURCE_STRIDE];
     uint32_t destination[HEIGHT * DEST_PITCH_PIXELS];
+    uint32_t secondary[HEIGHT * DEST_PITCH_PIXELS];
     LhRect damage = {1, 1, 2, 1};
     uint32_t y, x;
     int result = 1;
@@ -344,8 +411,10 @@ int lh_drm_scanout_copy_self_test(void)
     memset(&display, 0, sizeof(display));
     for (y = 0; y < HEIGHT * SOURCE_STRIDE; ++y)
         source[y] = UINT32_C(0x00100000) + y;
-    for (y = 0; y < HEIGHT * DEST_PITCH_PIXELS; ++y)
+    for (y = 0; y < HEIGHT * DEST_PITCH_PIXELS; ++y) {
         destination[y] = guard;
+        secondary[y] = guard;
+    }
 
     compositor.output.width = WIDTH;
     compositor.output.height = HEIGHT;
@@ -355,7 +424,11 @@ int lh_drm_scanout_copy_self_test(void)
     display.pitch = DEST_PITCH_PIXELS * sizeof(uint32_t);
     display.size = sizeof(destination);
 
-    if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) != 0)
+    if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) != 0 ||
+        copy_compositor_to_scanout_buffer(&compositor, secondary,
+            DEST_PITCH_PIXELS * sizeof(uint32_t), sizeof(secondary),
+            &damage, 1) != 0 ||
+        memcmp(destination, secondary, sizeof(destination)) != 0)
         goto done;
     for (y = 0; y < HEIGHT; ++y) {
         for (x = 0; x < DEST_PITCH_PIXELS; ++x) {
@@ -381,6 +454,17 @@ int lh_drm_scanout_copy_self_test(void)
         errno != ERANGE)
         goto done;
 
+    {
+        DrmDisplay flip;
+
+        memset(&flip, 0, sizeof(flip));
+        flip.front_buffer = 0;
+        flip.pending_buffer = 1;
+        flip.page_flip_pending = 1;
+        page_flip_handler(0, 1, 2, 3, &flip);
+        if (flip.front_buffer != 1 || flip.page_flip_pending != 0)
+            goto done;
+    }
     result = 0;
 done:
     return result;
@@ -476,21 +560,37 @@ static void display_cleanup(DrmDisplay *display)
      */
     if (restored && display->fb_id != 0) {
         if (drmModeRmFB(display->fd, display->fb_id) != 0)
-            perror("drmModeRmFB");
+            perror("drmModeRmFB(primary)");
         display->fb_id = 0;
+    }
+    if (restored && display->back_fb_id != 0) {
+        if (drmModeRmFB(display->fd, display->back_fb_id) != 0)
+            perror("drmModeRmFB(back)");
+        display->back_fb_id = 0;
     }
 
     if (display->map != MAP_FAILED && display->map != NULL) {
         if (munmap(display->map, (size_t)display->size) != 0)
-            perror("munmap");
+            perror("munmap(primary)");
         display->map = MAP_FAILED;
+    }
+    if (display->back_map != MAP_FAILED && display->back_map != NULL) {
+        if (munmap(display->back_map, (size_t)display->back_size) != 0)
+            perror("munmap(back)");
+        display->back_map = MAP_FAILED;
     }
 
     if (restored && display->handle != 0) {
         int rc = drmModeDestroyDumbBuffer(display->fd, display->handle);
         if (rc != 0)
-            print_drm_error("destroy dumb buffer", rc);
+            print_drm_error("destroy primary dumb buffer", rc);
         display->handle = 0;
+    }
+    if (restored && display->back_handle != 0) {
+        int rc = drmModeDestroyDumbBuffer(display->fd, display->back_handle);
+        if (rc != 0)
+            print_drm_error("destroy back dumb buffer", rc);
+        display->back_handle = 0;
     }
 
     if (display->old_crtc)
@@ -857,15 +957,15 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     return 0;
 }
 
-static int copy_compositor_to_scanout(const LhCompositor *compositor,
-                                       DrmDisplay *display,
-                                       const LhRect *damage,
-                                       size_t damage_count)
+static int copy_compositor_to_scanout_buffer(const LhCompositor *compositor,
+                                              void *map, uint32_t pitch,
+                                              uint64_t size,
+                                              const LhRect *damage,
+                                              size_t damage_count)
 {
     size_t i;
 
-    if (!compositor || !display || !display->map ||
-        (damage_count && !damage)) {
+    if (!compositor || !map || (damage_count && !damage)) {
         errno = EINVAL;
         return -1;
     }
@@ -879,21 +979,21 @@ static int copy_compositor_to_scanout(const LhCompositor *compositor,
         if (r->x < 0 || r->y < 0 ||
             right > compositor->output.width ||
             bottom > compositor->output.height ||
-            right > (uint64_t)display->pitch / sizeof(uint32_t)) {
+            right > (uint64_t)pitch / sizeof(uint32_t)) {
             errno = ERANGE;
             return -1;
         }
         row_bytes = (size_t)r->width * sizeof(uint32_t);
         for (y = (uint32_t)r->y; y < (uint32_t)bottom; ++y) {
             uint64_t destination_end =
-                (uint64_t)y * display->pitch +
+                (uint64_t)y * pitch +
                 right * sizeof(uint32_t);
-            if (destination_end > display->size) {
+            if (destination_end > size) {
                 errno = ERANGE;
                 return -1;
             }
-            unsigned char *dst = (unsigned char *)display->map +
-                                 (size_t)y * display->pitch +
+            unsigned char *dst = (unsigned char *)map +
+                                 (size_t)y * pitch +
                                  (size_t)(uint32_t)r->x * sizeof(uint32_t);
             const unsigned char *src =
                 (const unsigned char *)compositor->output.pixels +
@@ -905,6 +1005,18 @@ static int copy_compositor_to_scanout(const LhCompositor *compositor,
     return 0;
 }
 
+static int copy_compositor_to_scanout(const LhCompositor *compositor,
+                                      DrmDisplay *display,
+                                      const LhRect *damage,
+                                      size_t damage_count)
+{
+    if (!display) {
+        errno = EINVAL;
+        return -1;
+    }
+    return copy_compositor_to_scanout_buffer(compositor, display->map,
+        display->pitch, display->size, damage, damage_count);
+}
 int lh_drm_compositor_run(const char *path)
 {
     DrmDisplay display;
@@ -943,6 +1055,7 @@ int lh_drm_compositor_run(const char *path)
     struct sigaction old_quit;
     struct sigaction old_tstp;
     struct sigaction old_pipe;
+    drmEventContext drm_events;
     int int_installed = 0;
     int term_installed = 0;
     int hup_installed = 0;
@@ -961,8 +1074,13 @@ int lh_drm_compositor_run(const char *path)
     memset(&vt_action, 0, sizeof(vt_action));
     memset(&old_vt_mode, 0, sizeof(old_vt_mode));
     memset(&process_vt_mode, 0, sizeof(process_vt_mode));
+    memset(&drm_events, 0, sizeof(drm_events));
+    drm_events.version = DRM_EVENT_CONTEXT_VERSION;
+    drm_events.page_flip_handler = page_flip_handler;
     display.fd = -1;
     display.map = MAP_FAILED;
+    display.back_map = MAP_FAILED;
+    display.front_buffer = 0;
 
     if (!path || !*path) {
         fprintf(stderr, "invalid DRM device path\n");
@@ -1126,6 +1244,42 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
 
+    rc = drmModeCreateDumbBuffer(display.fd, pick.mode.hdisplay,
+                                 pick.mode.vdisplay, 32, 0,
+                                 &display.back_handle, &display.back_pitch,
+                                 &display.back_size);
+    if (rc != 0) {
+        print_drm_error("create back compositor dumb buffer", rc);
+        goto done;
+    }
+    if (display.back_pitch < pick.mode.hdisplay * 4u ||
+        (display.back_pitch % sizeof(uint32_t)) != 0 ||
+        display.back_size > SIZE_MAX ||
+        display.back_size < (uint64_t)display.back_pitch * pick.mode.vdisplay) {
+        fprintf(stderr, "invalid back compositor scanout geometry\n");
+        goto done;
+    }
+    {
+        uint64_t back_offset = 0;
+        rc = drmModeMapDumbBuffer(display.fd, display.back_handle,
+                                  &back_offset);
+        if (rc != 0) {
+            print_drm_error("map back compositor dumb buffer", rc);
+            goto done;
+        }
+        if ((uint64_t)(off_t)back_offset != back_offset) {
+            fprintf(stderr, "back DRM map offset exceeds off_t range\n");
+            goto done;
+        }
+        display.back_map = mmap(NULL, (size_t)display.back_size,
+                                PROT_READ | PROT_WRITE, MAP_SHARED,
+                                display.fd, (off_t)back_offset);
+        if (display.back_map == MAP_FAILED) {
+            perror("mmap back compositor dumb buffer");
+            goto done;
+        }
+    }
+
     if (lh_compositor_init(&compositor, pick.mode.hdisplay,
                            pick.mode.vdisplay,
                            UINT32_C(0x00131b24)) != 0) {
@@ -1159,7 +1313,18 @@ int lh_drm_compositor_run(const char *path)
                        DRM_FORMAT_XRGB8888, handles, pitches, offsets,
                        &display.fb_id, 0);
     if (rc != 0) {
-        print_drm_error("drmModeAddFB2(compositor)", rc);
+        print_drm_error("drmModeAddFB2(compositor primary)", rc);
+        goto done;
+    }
+
+    handles[0] = display.back_handle;
+    pitches[0] = display.back_pitch;
+    offsets[0] = 0;
+    rc = drmModeAddFB2(display.fd, pick.mode.hdisplay, pick.mode.vdisplay,
+                       DRM_FORMAT_XRGB8888, handles, pitches, offsets,
+                       &display.back_fb_id, 0);
+    if (rc != 0) {
+        print_drm_error("drmModeAddFB2(compositor back)", rc);
         goto done;
     }
 
@@ -1169,8 +1334,11 @@ int lh_drm_compositor_run(const char *path)
         };
         (void)lh_compositor_compose(&compositor);
         if (copy_compositor_to_scanout(&compositor, &display,
-                                       &initial_damage, 1) != 0) {
-            perror("initial compositor scanout copy");
+                                       &initial_damage, 1) != 0 ||
+            copy_compositor_to_scanout_buffer(&compositor,
+                display.back_map, display.back_pitch, display.back_size,
+                &initial_damage, 1) != 0) {
+            perror("initial double-buffer compositor scanout copy");
             goto done;
         }
     }
@@ -1179,13 +1347,16 @@ int lh_drm_compositor_run(const char *path)
         result = 0;
         goto done;
     }
-    rc = drmModeSetCrtc(display.fd, display.crtc_id, display.fb_id, 0, 0,
+    rc = drmModeSetCrtc(display.fd, display.crtc_id,
+                        display.front_buffer == 0
+                            ? display.fb_id : display.back_fb_id, 0, 0,
                         &display.connector_id, 1, &pick.mode);
     if (rc != 0) {
         print_drm_error("activate compositor scanout", rc);
         goto done;
     }
     display.modeset_active = 1;
+    puts("KMS_PAGE_FLIP=DOUBLE_BUFFERED_EVENT");
 
     input_count = lh_input_discover(input_devices, LH_INPUT_MAX_DEVICES);
     if (input_count < 0) {
@@ -1227,6 +1398,24 @@ int lh_drm_compositor_run(const char *path)
         int i;
 
         if (g_vt_release_requested && vt_active) {
+            {
+                unsigned int attempts = 0;
+                while (display.page_flip_pending && attempts < 5) {
+                    if (dispatch_page_flip(&display, &drm_events, 1000) != 0) {
+                        perror("wait for KMS page flip before VT release");
+                        result = 1;
+                        break;
+                    }
+                    ++attempts;
+                }
+                if (display.page_flip_pending) {
+                    fprintf(stderr,
+                        "KMS page flip did not complete before VT release\n");
+                    result = 1;
+                }
+            }
+            if (result)
+                break;
             g_vt_release_requested = 0;
             if (drmDropMaster(display.fd) != 0) {
                 perror("drmDropMaster on VT release");
@@ -1254,7 +1443,24 @@ int lh_drm_compositor_run(const char *path)
                 result = 1;
                 break;
             }
-            rc = drmModeSetCrtc(display.fd, display.crtc_id, display.fb_id,
+            {
+                LhRect full_damage = {
+                    0, 0, compositor.output.width, compositor.output.height
+                };
+                if (copy_compositor_to_scanout_buffer(&compositor,
+                        display.map, display.pitch, display.size,
+                        &full_damage, 1) != 0 ||
+                    copy_compositor_to_scanout_buffer(&compositor,
+                        display.back_map, display.back_pitch, display.back_size,
+                        &full_damage, 1) != 0) {
+                    perror("resynchronize scanout buffers after VT acquire");
+                    result = 1;
+                    break;
+                }
+            }
+            rc = drmModeSetCrtc(display.fd, display.crtc_id,
+                                display.front_buffer == 0
+                                    ? display.fb_id : display.back_fb_id,
                                 0, 0, &display.connector_id, 1, &pick.mode);
             if (rc != 0) {
                 print_drm_error("restore compositor after VT acquire", rc);
@@ -1345,6 +1551,16 @@ int lh_drm_compositor_run(const char *path)
             struct timespec idle = {0, 16000000L};
             (void)nanosleep(&idle, NULL);
         }
+        if (display.page_flip_pending) {
+            if (dispatch_page_flip(&display, &drm_events, 0) != 0) {
+                perror("dispatch KMS page flip event");
+                result = 1;
+                break;
+            }
+            if (display.page_flip_pending)
+                continue;
+        }
+
         damaged = lh_compositor_compose_damage(
             &compositor, damage, LH_COMPOSITOR_MAX_DAMAGE,
             &full_damage);
@@ -1354,11 +1570,32 @@ int lh_drm_compositor_run(const char *path)
         }
         if (damaged > 0) {
             damage_count = (size_t)damaged;
-            if (copy_compositor_to_scanout(&compositor, &display,
-                                           damage, damage_count) != 0) {
-                perror("copy damage to DRM scanout");
-                result = 1;
-                break;
+            {
+                unsigned int back = display.front_buffer ^ 1u;
+                void *back_map = back == 0 ? display.map : display.back_map;
+                uint32_t back_pitch = back == 0
+                    ? display.pitch : display.back_pitch;
+                uint64_t back_size = back == 0
+                    ? display.size : display.back_size;
+                uint32_t back_fb = back == 0
+                    ? display.fb_id : display.back_fb_id;
+
+                if (copy_compositor_to_scanout_buffer(&compositor,
+                        back_map, back_pitch, back_size,
+                        damage, damage_count) != 0) {
+                    perror("copy damage to back DRM scanout");
+                    result = 1;
+                    break;
+                }
+                display.pending_buffer = back;
+                rc = drmModePageFlip(display.fd, display.crtc_id, back_fb,
+                                     DRM_MODE_PAGE_FLIP_EVENT, &display);
+                if (rc != 0) {
+                    print_drm_error("queue DRM page flip", rc);
+                    result = 1;
+                    break;
+                }
+                display.page_flip_pending = 1;
             }
         }
     }
@@ -1367,6 +1604,22 @@ int lh_drm_compositor_run(const char *path)
         result = 0;
 
 done:
+    if (display.page_flip_pending && display.fd >= 0) {
+        unsigned int attempts = 0;
+        while (display.page_flip_pending && attempts < 5) {
+            if (dispatch_page_flip(&display, &drm_events, 1000) != 0) {
+                perror("drain KMS page flip before display restore");
+                result = 1;
+                break;
+            }
+            ++attempts;
+        }
+        if (display.page_flip_pending) {
+            fprintf(stderr,
+                "KMS page flip remained pending during cleanup\n");
+            result = 1;
+        }
+    }
     if (input_watch_fd >= 0)
         close(input_watch_fd);
     if (input_count > 0)
