@@ -16,6 +16,7 @@ typedef struct LhClient {
     size_t event_count;
 } LhClient;
 
+int lh_client_transport_self_test(void);
 int lh_client_connect(LhClient *client);
 int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
                             uint32_t width, uint32_t height);
