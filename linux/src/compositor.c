@@ -1372,6 +1372,40 @@ done:
             c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
             goto blur_fail;
 
+        /* Exercise the maximum supported radius across all screen edges. */
+        blur_stage = 31;
+        if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 12) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full ||
+            c.output.pixels[1 * 5 + 1] != UINT32_C(0x00050585) ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x00050585) ||
+            c.output.pixels[3 * 5 + 3] != UINT32_C(0x00050585))
+            goto blur_fail;
+
+        blur_stage = 32;
+        if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 1) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e))
+            goto blur_fail;
+
+        blur_stage = 33;
+        if (lh_compositor_window_set_opacity(&c, glass_id, 0) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00ffffff))
+            goto blur_fail;
+        if (lh_compositor_window_set_opacity(&c, glass_id, 128) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e))
+            goto blur_fail;
+
         blur_stage = 4;
         if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
                             UINT32_C(0x00000000)) != 0 ||
