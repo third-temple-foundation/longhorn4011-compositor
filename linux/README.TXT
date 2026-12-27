@@ -7,7 +7,7 @@ NATIVE DRM/KMS SCANOUT + DUMB-BUFFER TEST.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
-NO VT HANDOFF OR HOTPLUG SUPPORT YET.
+VT RELEASE/ACQUIRE HANDOFF; NO HOTPLUG SUPPORT YET.
 
 GOAL
 ----
@@ -82,13 +82,18 @@ NATIVE COMPOSITOR SESSION
 
 This takes over one connected DRM output and runs the native software
 scene. ESC exits, TAB switches focus, and left click raises a window.
-Run only on a dedicated Linux VT after the display manager releases
-DRM master. Do not run from an existing graphical desktop.
+A software pointer is drawn over the scene. Run only on the active
+dedicated Linux VT after the display manager releases DRM master.
 
-The session currently uses one dumb scanout buffer and CPU rendering.
-No page flipping or vblank synchronization is implemented. A VT switch
-or DRM master revocation is not yet handled as a resumable session.
-Use SIGINT/ESC for normal shutdown and display restoration.
+The runtime switches the VT to process mode and KD_GRAPHICS. It drops
+DRM master on VT release, acknowledges the switch, reacquires DRM master
+on return, and restores its scanout. Normal exit restores the previous
+CRTC and terminal modes. If DRM master cannot be reacquired, display
+restoration is not guaranteed; the error is reported.
+
+The session uses one dumb scanout buffer and CPU rendering. No page
+flipping or vblank synchronization is implemented. Use SIGINT/ESC for
+normal shutdown.
 
 DRM INSPECTION
 -------------
@@ -112,7 +117,6 @@ NOT IMPLEMENTED
 - evdev hotplug and input-state synchronization
 - VT/session ownership and DRM master handoff
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
-- VT/session ownership and DRM master handoff
 - evdev hotplug and input-state synchronization
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
 - application surface protocol
@@ -121,10 +125,10 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add VT release/acquire handling and DRM master restoration.
-2. Add hotplug monitoring and input state synchronization.
-3. Add cursor rendering, alpha surfaces and page-flipped scanout.
-4. Define the application surface protocol and client lifecycle.
+1. Add hotplug monitoring and input state synchronization.
+2. Add alpha surfaces and page-flipped scanout with vblank handling.
+3. Define the application surface protocol and client lifecycle.
+4. Add multiple outputs and display layout.
 5. Build Plex chrome, taskbar, Start menu, sidebar and wallpaper.
 
 LICENSE / ASSETS
