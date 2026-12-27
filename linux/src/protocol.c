@@ -65,13 +65,28 @@ static int client_queue_packet(LhProtocolClient *client,
         if (message->type == LH_PROTOCOL_EVENT &&
             (message->event_kind == LH_INPUT_POINTER_REL ||
              message->event_kind == LH_INPUT_POINTER_ABS)) {
-            size_t last = (client->output_head + client->output_count - 1) %
-                          LH_PROTOCOL_OUTPUT_QUEUE;
-            LhProtocolMessage *pending = &client->output[last];
-            if (pending->type == LH_PROTOCOL_EVENT &&
-                pending->event_kind == message->event_kind &&
-                pending->event_code == message->event_code &&
-                pending->window_id == message->window_id) {
+            size_t distance;
+
+            /*
+             * Coalesce only inside the trailing uninterrupted motion run.
+             * A key, button, focus, or other event is an ordering barrier.
+             */
+            for (distance = 0; distance < client->output_count; ++distance) {
+                size_t pending_index =
+                    (client->output_head + client->output_count - 1 -
+                     distance) % LH_PROTOCOL_OUTPUT_QUEUE;
+                LhProtocolMessage *pending =
+                    &client->output[pending_index];
+
+                if (pending->type != LH_PROTOCOL_EVENT ||
+                    (pending->event_kind != LH_INPUT_POINTER_REL &&
+                     pending->event_kind != LH_INPUT_POINTER_ABS))
+                    break;
+                if (pending->event_kind != message->event_kind ||
+                    pending->event_code != message->event_code ||
+                    pending->window_id != message->window_id)
+                    continue;
+
                 if (message->event_kind == LH_INPUT_POINTER_REL) {
                     int64_t accumulated =
                         (int64_t)pending->event_value + message->event_value;
@@ -156,7 +171,7 @@ int lh_protocol_queue_self_test(void)
     message.type = LH_PROTOCOL_EVENT;
     message.window_id = 7;
 
-    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 1; ++i) {
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 2; ++i) {
         message.event_kind = LH_PROTOCOL_EVENT_FOCUS;
         message.event_code = (uint32_t)i;
         if (client_queue_packet(&client, &message) != 0)
@@ -165,17 +180,35 @@ int lh_protocol_queue_self_test(void)
     message.event_kind = LH_INPUT_POINTER_REL;
     message.event_code = REL_X;
     message.event_value = 5;
+    if (client_queue_packet(&client, &message) != 0)
+        goto fail;
+    message.event_code = REL_Y;
+    message.event_value = -2;
     if (client_queue_packet(&client, &message) != 0 ||
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
         goto fail;
 
+    message.event_code = REL_X;
     message.event_value = 7;
     if (client_queue_packet(&client, &message) != 0 ||
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
         goto fail;
+    message.event_code = REL_Y;
+    message.event_value = 9;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+    last = (client.output_head + client.output_count - 2) %
+           LH_PROTOCOL_OUTPUT_QUEUE;
+    if (client.output[last].event_kind != LH_INPUT_POINTER_REL ||
+        client.output[last].event_code != REL_X ||
+        client.output[last].event_value != 12)
+        goto fail;
     last = (client.output_head + client.output_count - 1) %
            LH_PROTOCOL_OUTPUT_QUEUE;
-    if (client.output[last].event_value != 12)
+    if (client.output[last].event_kind != LH_INPUT_POINTER_REL ||
+        client.output[last].event_code != REL_Y ||
+        client.output[last].event_value != 7)
         goto fail;
 
     message.event_kind = LH_INPUT_KEY;
@@ -202,7 +235,7 @@ int lh_protocol_queue_self_test(void)
     client.output_head = 0;
     client.output_count = 0;
     client.disconnect_pending = 0;
-    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 1; ++i) {
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 2; ++i) {
         message.event_kind = LH_PROTOCOL_EVENT_FOCUS;
         message.event_code = (uint32_t)i;
         if (client_queue_packet(&client, &message) != 0)
@@ -214,24 +247,48 @@ int lh_protocol_queue_self_test(void)
     message.event_time_us = 10;
     message.pointer_x = 100;
     message.pointer_y = 40;
+    if (client_queue_packet(&client, &message) != 0)
+        goto fail;
+    message.event_code = ABS_Y;
+    message.event_value = 200;
+    message.event_time_us = 11;
+    message.pointer_x = 100;
+    message.pointer_y = 200;
     if (client_queue_packet(&client, &message) != 0 ||
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
         goto fail;
+    message.event_code = ABS_X;
     message.event_value = 240;
     message.event_time_us = 20;
     message.pointer_x = 240;
-    message.pointer_y = 50;
+    message.pointer_y = 200;
+    if (client_queue_packet(&client, &message) != 0)
+        goto fail;
+    message.event_code = ABS_Y;
+    message.event_value = 360;
+    message.event_time_us = 21;
+    message.pointer_x = 240;
+    message.pointer_y = 360;
     if (client_queue_packet(&client, &message) != 0 ||
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
         goto fail;
-    last = (client.output_head + client.output_count - 1) %
+    last = (client.output_head + client.output_count - 2) %
            LH_PROTOCOL_OUTPUT_QUEUE;
     if (client.output[last].event_kind != LH_INPUT_POINTER_ABS ||
         client.output[last].event_code != ABS_X ||
         client.output[last].event_value != 240 ||
         client.output[last].event_time_us != 20 ||
         client.output[last].pointer_x != 240 ||
-        client.output[last].pointer_y != 50)
+        client.output[last].pointer_y != 200)
+        goto fail;
+    last = (client.output_head + client.output_count - 1) %
+           LH_PROTOCOL_OUTPUT_QUEUE;
+    if (client.output[last].event_kind != LH_INPUT_POINTER_ABS ||
+        client.output[last].event_code != ABS_Y ||
+        client.output[last].event_value != 360 ||
+        client.output[last].event_time_us != 21 ||
+        client.output[last].pointer_x != 240 ||
+        client.output[last].pointer_y != 360)
         goto fail;
 
     client.output_head = 0;
