@@ -1062,7 +1062,7 @@ int lh_drm_compositor_run(const char *path)
     printf("MODE=%s %ux%u @ %uHz\n", pick.mode.name,
            pick.mode.hdisplay, pick.mode.vdisplay, pick.mode.vrefresh);
     printf("INPUT_DEVICES=%d\n", input_count);
-    puts("ESC exits; TAB switches focus; left click raises a window.");
+    puts("ESC exits; TAB switches focus; left click focuses; drag moves the main window.");
     fflush(stdout);
 
     while (!g_stop_requested) {
