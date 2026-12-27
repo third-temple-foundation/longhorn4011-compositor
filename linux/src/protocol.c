@@ -14,6 +14,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+static void client_release(LhProtocolClient *client,
+                           LhCompositor *compositor, int close_socket);
+
 static void client_init(LhProtocolClient *client)
 {
     memset(client, 0, sizeof(*client));
