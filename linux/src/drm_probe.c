@@ -496,6 +496,10 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         fprintf(stderr, "selected display mode is too small\\n");
         goto done;
     }
+    if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
+        fprintf(stderr, "selected display mode is too small\\n");
+        goto done;
+    }
     display.crtc_id = pick.crtc_id;
     display.connector_id = pick.connector_id;
     display.old_crtc = drmModeGetCrtc(display.fd, display.crtc_id);
@@ -886,7 +890,12 @@ int lh_drm_compositor_run(const char *path)
 
         if (events < 0) {
             perror("evdev poll");
+            result = 1;
             break;
+        }
+        if (input_count == 0) {
+            struct timespec idle = {0, 16000000L};
+            (void)nanosleep(&idle, NULL);
         }
         damaged = lh_compositor_compose(&compositor);
         if (damaged < 0) {
@@ -897,7 +906,8 @@ int lh_drm_compositor_run(const char *path)
             copy_compositor_to_scanout(&compositor, &display);
     }
 
-    result = 0;
+    if (g_stop_requested)
+        result = 0;
 
 done:
     if (input_count > 0)
