@@ -455,7 +455,8 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
         errno = EFBIG;
         return -1;
     }
-    memfd = memfd_create("longhorn4011-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    memfd = memfd_create("longhorn4011-surface",
+                         MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (memfd < 0)
         return -1;
     if (ftruncate(memfd, (off_t)bytes) != 0) {
@@ -484,10 +485,8 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
     message.height = height;
     if (transact(client, &message, memfd) != 0) {
         int saved = errno;
-        munmap(mapping, (size_t)bytes);
+        (void)munmap(mapping, (size_t)bytes);
         close(memfd);
-        close(client->fd);
-        client->fd = -1;
         errno = saved;
         return -1;
     }
