@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -286,6 +287,7 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
         return -1;
     }
 
+    (void)lh_compositor_focus(compositor, id);
     client->memfd = memfd;
     client->pixels = mapping;
     client->map_size = (size_t)bytes;
