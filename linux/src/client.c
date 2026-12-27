@@ -548,14 +548,22 @@ int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
         deadline = now + timeout_ms;
     }
     if (receive_packet(client->fd, &message, deadline) != 0) {
-        if (errno == ETIMEDOUT)
+        int saved = errno;
+        if (saved == ETIMEDOUT)
             return 0;
+        if (saved == EPROTO || saved == ECONNRESET) {
+            close(client->fd);
+            client->fd = -1;
+        }
+        errno = saved;
         return -1;
     }
     if (message.magic != LH_PROTOCOL_MAGIC ||
         message.version != LH_PROTOCOL_VERSION ||
         message.type != LH_PROTOCOL_EVENT ||
         message.window_id != client->window_id) {
+        close(client->fd);
+        client->fd = -1;
         errno = EPROTO;
         return -1;
     }
