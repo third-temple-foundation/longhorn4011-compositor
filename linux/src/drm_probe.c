@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/inotify.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -704,6 +705,7 @@ int lh_drm_compositor_run(const char *path)
     uint32_t panel_x, panel_y;
     uint32_t bar_id = 0, panel_id = 0;
     int input_count = 0;
+    int input_watch_fd = -1;
     int scene_ready = 0;
     int tty_fd = -1;
     int vt_ready = 0;
@@ -965,6 +967,17 @@ int lh_drm_compositor_run(const char *path)
         perror("evdev discovery");
         input_count = 0;
     }
+    input_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (input_watch_fd >= 0 &&
+        inotify_add_watch(input_watch_fd, "/dev/input",
+                          IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+                          IN_MOVED_TO | IN_ATTRIB) < 0) {
+        perror("inotify_add_watch(/dev/input)");
+        close(input_watch_fd);
+        input_watch_fd = -1;
+    }
+    if (input_watch_fd < 0)
+        puts("EVDEV_HOTPLUG=DISABLED");
 
     printf("LONGHORN_NATIVE_COMPOSITOR=ACTIVE\n");
     printf("MODE=%s %ux%u @ %uHz\n", pick.mode.name,
@@ -1027,6 +1040,55 @@ int lh_drm_compositor_run(const char *path)
                 ++active_inputs;
         events = lh_input_poll(input_devices, (size_t)input_count,
                                16, desktop_input_event, &input);
+        if (input_watch_fd >= 0) {
+            union {
+                struct inotify_event alignment;
+                unsigned char bytes[4096];
+            } buffer;
+            int changed = 0;
+            ssize_t bytes_read;
+
+            for (;;) {
+                bytes_read = read(input_watch_fd, buffer.bytes,
+                                  sizeof(buffer.bytes));
+                if (bytes_read <= 0) {
+                    if (bytes_read < 0 && errno == EINTR)
+                        continue;
+                    if (bytes_read < 0 && errno != EAGAIN &&
+                        errno != EWOULDBLOCK) {
+                        perror("read evdev hotplug events");
+                        close(input_watch_fd);
+                        input_watch_fd = -1;
+                    }
+                    break;
+                }
+                {
+                    size_t offset = 0;
+                    while (offset + sizeof(struct inotify_event) <=
+                           (size_t)bytes_read) {
+                        const struct inotify_event *event =
+                            (const struct inotify_event *)(buffer.bytes + offset);
+                        size_t event_size = sizeof(*event) + event->len;
+                        if (event_size > (size_t)bytes_read - offset)
+                            break;
+                        if (event->mask & (IN_CREATE | IN_DELETE |
+                                           IN_MOVED_FROM | IN_MOVED_TO |
+                                           IN_ATTRIB | IN_Q_OVERFLOW))
+                            changed = 1;
+                        offset += event_size;
+                    }
+                }
+            }
+            if (changed) {
+                lh_input_devices_close(input_devices, (size_t)input_count);
+                input_count = lh_input_discover(input_devices,
+                                                LH_INPUT_MAX_DEVICES);
+                if (input_count < 0) {
+                    perror("rescan evdev devices");
+                    input_count = 0;
+                }
+            }
+        }
 
         if (events < 0) {
             perror("evdev poll");
@@ -1050,6 +1112,8 @@ int lh_drm_compositor_run(const char *path)
         result = 0;
 
 done:
+    if (input_watch_fd >= 0)
+        close(input_watch_fd);
     if (input_count > 0)
         lh_input_devices_close(input_devices, (size_t)input_count);
     if (scene_ready)
