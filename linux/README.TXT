@@ -3,11 +3,11 @@ LONGHORN 4011 PLEX — LINUX NATIVE PORT
 
 STATUS
 ------
-NATIVE DRM/KMS SCANOUT + DUMB-BUFFER TEST.
+NATIVE DRM/KMS SCANOUT + INTERACTIVE SOFTWARE COMPOSITOR.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
-VT RELEASE/ACQUIRE HANDOFF; NO HOTPLUG SUPPORT YET.
+VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
 
 GOAL
 ----
@@ -115,12 +115,9 @@ to the kernel.
 
 NOT IMPLEMENTED
 ---------------
-- evdev hotplug and input-state synchronization
-- VT/session ownership and DRM master handoff
+- input-state synchronization after SYN_DROPPED or reconnect
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
-- evdev hotplug and input-state synchronization
-- atomic KMS, page flipping, vblank scheduling, multi-output layout
-- application surface protocol
+- application surface protocol and client lifecycle
 - alpha blending and GPU acceleration
 - Plex decorations, taskbar, Start menu, sidebar and wallpaper
 
