@@ -391,45 +391,36 @@ int lh_client_move(LhClient *client, int32_t x, int32_t y)
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms)
 {
-    struct pollfd descriptor;
     LhProtocolMessage message;
-    ssize_t received;
-    size_t capacity;
+    int64_t deadline;
+    int64_t now;
 
     if (!client || client->fd < 0 || !event || timeout_ms < -1) {
         errno = EINVAL;
         return -1;
     }
-    capacity = sizeof(client->events) / sizeof(client->events[0]);
     if (client->event_count) {
+        size_t capacity =
+            sizeof(client->events) / sizeof(client->events[0]);
         *event = client->events[client->event_head];
         client->event_head = (client->event_head + 1) % capacity;
         --client->event_count;
         return 1;
     }
 
-    descriptor.fd = client->fd;
-    descriptor.events = POLLIN;
-    descriptor.revents = 0;
-    do {
-        received = poll(&descriptor, 1, timeout_ms);
-    } while (received < 0 && errno == EINTR);
-    if (received <= 0)
-        return (int)received;
-    if (descriptor.revents & (POLLERR | POLLNVAL) ||
-        ((descriptor.revents & POLLHUP) &&
-         !(descriptor.revents & POLLIN))) {
-        errno = ECONNRESET;
+    deadline = -1;
+    if (timeout_ms >= 0) {
+        now = monotonic_ms();
+        if (now < 0)
+            return -1;
+        deadline = now + timeout_ms;
+    }
+    if (receive_packet(client->fd, &message, deadline) != 0) {
+        if (errno == ETIMEDOUT)
+            return 0;
         return -1;
     }
-    if (!(descriptor.revents & POLLIN))
-        return 0;
-
-    do {
-        received = recv(client->fd, &message, sizeof(message), 0);
-    } while (received < 0 && errno == EINTR);
-    if (received != (ssize_t)sizeof(message) ||
-        message.magic != LH_PROTOCOL_MAGIC ||
+    if (message.magic != LH_PROTOCOL_MAGIC ||
         message.version != LH_PROTOCOL_VERSION ||
         message.type != LH_PROTOCOL_EVENT ||
         message.window_id != client->window_id) {
