@@ -697,7 +697,9 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     } else if (event->kind == LH_INPUT_POINTER_BUTTON &&
                event->code == BTN_LEFT) {
         if (event->value == 1) {
-            uint32_t id = lh_compositor_hit_test(input->compositor,
+            uint32_t id;
+            input->drag_id = 0;
+            id = lh_compositor_hit_test(input->compositor,
                                                  input->pointer_x,
                                                  input->pointer_y);
             if (id) {
