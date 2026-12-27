@@ -528,7 +528,7 @@ int lh_compositor_self_test(void)
     result = 0;
 done:
     if (result)
-        fprintf(stderr, "COMPOSITOR_TEST_STAGE=%d\\n", stage);
+        fprintf(stderr, "COMPOSITOR_TEST_STAGE=%d\n", stage);
     lh_compositor_destroy(&c);
     return result;
 }
