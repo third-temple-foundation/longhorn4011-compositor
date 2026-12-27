@@ -420,7 +420,7 @@ int lh_compositor_compose_damage(LhCompositor *c,
     damage_count = c->full_damage ? 1 : c->damage_count;
     if (c->full_damage) {
         *full_damage = 1;
-        if (capacity < 1) {
+        if (!damage || capacity < 1) {
             errno = ENOSPC;
             return -1;
         }
