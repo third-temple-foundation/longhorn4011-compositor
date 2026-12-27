@@ -639,6 +639,10 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
 
+    if (event->kind == LH_INPUT_SYN_DROPPED) {
+        input->drag_id = 0;
+        return 0;
+    }
     if (event->kind == LH_INPUT_KEY && event->value == 1) {
         if (event->code == KEY_ESC) {
             g_stop_requested = 1;
