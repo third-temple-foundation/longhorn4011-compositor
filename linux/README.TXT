@@ -102,6 +102,7 @@ SURFACES
 - shell-owned surfaces consume pointer clicks without stealing application focus
 - all evdev pointer buttons retain press/release routing across shell and application surfaces
 - application pointer and keyboard releases return to the client that received the matching press, even after focus changes
+- simultaneous keyboards and pointer devices aggregate key/button state; one device cannot release another device's held key
 - SYN_DROPPED synthesizes releases for every captured key and pointer button before resynchronizing
 - shell hits never steal focus; titlebar close consumes its matching release
 - Tab cycles visible application windows and never focuses shell-owned surfaces
@@ -122,7 +123,8 @@ software self-tests, including protocol backpressure, client transport,
 damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
 absolute-pointer queue coalescing and shell/application input routing.
 A second clean build runs the same suite under AddressSanitizer and
-UndefinedBehaviorSanitizer with leak detection enabled.
+UndefinedBehaviorSanitizer with leak detection enabled. Input state tests cover
+multiple keyboards and pointer devices without physical hardware.
 
 LOCAL APPLICATION PROTOCOL
 --------------------------

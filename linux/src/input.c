@@ -59,20 +59,24 @@ uint32_t lh_input_key_to_unicode(uint16_t code,int shift,int caps_lock){
 }
 int lh_input_key_is_down(const LhInputDevice *devices,size_t count,
                          uint16_t code){
- unsigned long state[WORDS(KEY_MAX)];
- int queried=0;
+ int active=0;
  if((!devices&&count)||count>LH_INPUT_MAX_DEVICES||code>KEY_MAX){
   errno=EINVAL;return -1;
  }
+ /*
+  * Decoder state is updated before events are emitted and is reconciled with
+  * EVIOCGKEY after SYN_DROPPED. Reading it here avoids one ioctl per event and
+  * lets multiple keyboards and pointer devices share a physical key state.
+  * A device in the SYN_DROPPED interval is excluded until its state is
+  * reconciled; its stale bitmap is not authoritative.
+  */
  for(size_t i=0;i<count;i++){
-  if(devices[i].fd<0||!devices[i].keyboard)continue;
-  memset(state,0,sizeof(state));
-  if(ioctl(devices[i].fd,EVIOCGKEY(sizeof(state)),state)==0){
-   queried=1;
-   if(bit(state,code))return 1;
-  }
+  if(devices[i].fd<0||(!devices[i].keyboard&&!devices[i].pointer)||
+     devices[i].decoder.dropped)continue;
+  active=1;
+  if(key_state_get(&devices[i].decoder,code))return 1;
  }
- return queried?0:-1;
+ return active?0:-1;
 }
 int lh_input_caps_lock_is_on(const LhInputDevice *devices,size_t count){
  unsigned long leds[WORDS(LED_MAX)];
@@ -427,6 +431,7 @@ static int test_emit(const LhInputEvent *e,void *ctx){
 }
 int lh_input_self_test(void){
  LhInputDevice d;
+ LhInputDevice aggregate[2];
  TestState s = {0};
  struct input_event r;
  int pipefd[2];
@@ -444,6 +449,51 @@ int lh_input_self_test(void){
     lh_input_key_to_unicode(KEY_APOSTROPHE,0,0)!='\''||
     lh_input_key_to_unicode(KEY_APOSTROPHE,1,0)!='"'||
     lh_input_key_to_unicode(KEY_ESC,0,0)!=0)
+  return 1;
+ memset(aggregate,0,sizeof(aggregate));
+ for(size_t i=0;i<2;i++){
+  aggregate[i].fd=(int)i;
+  aggregate[i].keyboard=1;
+  aggregate[i].pointer=1;
+  lh_input_decoder_init(&aggregate[i].decoder);
+ }
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=0)
+  return 1;
+ key_state_set(&aggregate[0].decoder,KEY_A,1);
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=1)
+  return 1;
+ key_state_set(&aggregate[1].decoder,KEY_A,1);
+ key_state_set(&aggregate[0].decoder,KEY_A,0);
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=1)
+  return 1;
+ key_state_set(&aggregate[1].decoder,KEY_A,0);
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=0)
+  return 1;
+ key_state_set(&aggregate[0].decoder,BTN_LEFT,1);
+ key_state_set(&aggregate[1].decoder,BTN_LEFT,1);
+ aggregate[0].keyboard=0;
+ aggregate[1].keyboard=0;
+ if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=1)
+  return 1;
+ key_state_set(&aggregate[0].decoder,BTN_LEFT,0);
+ if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=1)
+  return 1;
+ key_state_set(&aggregate[1].decoder,BTN_LEFT,0);
+ if(lh_input_key_is_down(aggregate,2,BTN_LEFT)!=0)
+  return 1;
+ key_state_set(&aggregate[0].decoder,KEY_A,1);
+ aggregate[0].decoder.dropped=1;
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=0)
+  return 1;
+ aggregate[1].keyboard=1;
+ key_state_set(&aggregate[1].decoder,KEY_A,1);
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=1)
+  return 1;
+ aggregate[1].fd=-1;
+ if(lh_input_key_is_down(aggregate,2,KEY_A)!=-1)
+  return 1;
+ errno=0;
+ if(lh_input_key_is_down(NULL,1,KEY_A)!=-1||errno!=EINVAL)
   return 1;
  memset(&d, 0, sizeof(d));
  d.fd = -1;

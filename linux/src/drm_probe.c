@@ -1058,6 +1058,13 @@ static int desktop_is_shell_window(const DesktopInput *input,
          window_id == input->shell->launcher_window);
 }
 
+static int desktop_input_key_is_down(const DesktopInput *input,
+                                      uint16_t code)
+{
+    return input &&
+        lh_input_key_is_down(input->devices, input->device_count, code) > 0;
+}
+
 static int desktop_key_is_consumed(const DesktopInput *input,
                                   uint16_t code)
 {
@@ -1154,7 +1161,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
          */
         for (code = 0; code <= KEY_MAX; ++code) {
             uint32_t target = input->key_targets[code];
-            if (target) {
+            if (target &&
+                !desktop_input_key_is_down(input, (uint16_t)code)) {
                 LhInputEvent release = *event;
                 release.kind = LH_INPUT_KEY;
                 release.code = (uint16_t)code;
@@ -1162,11 +1170,16 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 (void)lh_protocol_server_send_input_to_window(
                     input->protocol, input->compositor, target, &release,
                     input->pointer_x, input->pointer_y);
+                input->key_targets[code] = 0;
             }
+            if (desktop_key_is_consumed(input, (uint16_t)code) &&
+                !desktop_input_key_is_down(input, (uint16_t)code))
+                desktop_key_set_consumed(input, (uint16_t)code, 0);
         }
         for (code = 0; code <= KEY_MAX; ++code) {
             uint32_t target = input->pointer_button_targets[code];
-            if (target) {
+            if (target &&
+                !desktop_input_key_is_down(input, (uint16_t)code)) {
                 LhInputEvent release = *event;
                 release.kind = LH_INPUT_POINTER_BUTTON;
                 release.code = (uint16_t)code;
@@ -1174,14 +1187,12 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 (void)lh_protocol_server_send_input_to_window(
                     input->protocol, input->compositor, target, &release,
                     input->pointer_x, input->pointer_y);
+                input->pointer_button_targets[code] = 0;
             }
+            if (desktop_button_is_consumed(input, (uint16_t)code) &&
+                !desktop_input_key_is_down(input, (uint16_t)code))
+                desktop_button_set_consumed(input, (uint16_t)code, 0);
         }
-        memset(input->keys_consumed, 0, sizeof(input->keys_consumed));
-        memset(input->key_targets, 0, sizeof(input->key_targets));
-        memset(input->pointer_buttons_consumed, 0,
-               sizeof(input->pointer_buttons_consumed));
-        memset(input->pointer_button_targets, 0,
-               sizeof(input->pointer_button_targets));
         (void)lh_protocol_server_send_input(input->protocol,
                                             input->compositor, event,
                                             input->pointer_x,
@@ -1195,7 +1206,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         if (event->code > KEY_MAX)
             return 0;
         if (desktop_key_is_consumed(input, event->code)) {
-            if (event->value == 0)
+            if (event->value == 0 &&
+                !desktop_input_key_is_down(input, event->code))
                 desktop_key_set_consumed(input, event->code, 0);
             return 0;
         }
@@ -1240,17 +1252,24 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             return 0;
         }
 
-        if (event->value == 1 || event->value == 2) {
+        if (event->value == 1) {
+            /*
+             * Another keyboard may already own this physical key state.
+             * Do not duplicate key-down or generated text to the client.
+             */
+            if (input->key_targets[event->code])
+                return 0;
             if (!input->control_down && !input->alt_down &&
                 !input->meta_down)
                 text_codepoint = lh_input_key_to_unicode(
                     event->code, input->shift_down, input->caps_lock);
+            target = input->compositor->focused_id;
+            input->key_targets[event->code] = target;
+        } else if (event->value == 2) {
             target = input->key_targets[event->code];
-            if (!target && event->value == 1) {
-                target = input->compositor->focused_id;
-                input->key_targets[event->code] = target;
-            }
         } else if (event->value == 0) {
+            if (desktop_input_key_is_down(input, event->code))
+                return 0;
             target = input->key_targets[event->code];
             input->key_targets[event->code] = 0;
         } else {
@@ -1325,9 +1344,10 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         if (event->value == 1) {
             uint32_t id;
 
-            desktop_button_set_consumed(input, event->code, 0);
-            if (event->code <= KEY_MAX)
-                input->pointer_button_targets[event->code] = 0;
+            if (desktop_button_is_consumed(input, event->code) ||
+                (event->code <= KEY_MAX &&
+                 input->pointer_button_targets[event->code]))
+                return 0;
             if (left_button) {
                 int action;
 
@@ -1404,12 +1424,15 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             }
         } else if (event->value == 0) {
             if (desktop_button_is_consumed(input, event->code)) {
-                desktop_button_set_consumed(input, event->code, 0);
+                if (!desktop_input_key_is_down(input, event->code))
+                    desktop_button_set_consumed(input, event->code, 0);
                 return 0;
             }
             if (event->code <= KEY_MAX &&
                 input->pointer_button_targets[event->code]) {
                 uint32_t target = input->pointer_button_targets[event->code];
+                if (desktop_input_key_is_down(input, event->code))
+                    return 0;
                 input->pointer_button_targets[event->code] = 0;
                 (void)lh_protocol_server_send_input_to_window(
                     input->protocol, input->compositor, target, event,
@@ -1439,6 +1462,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
 
 int lh_drm_desktop_input_self_test(void)
 {
+    LhInputDevice aggregate_devices[2];
     static const struct {
         int32_t x;
         int32_t y;
@@ -1739,6 +1763,94 @@ int lh_drm_desktop_input_self_test(void)
 
 
     }
+
+    /*
+     * Aggregate key/button state across independent keyboards and mice.
+     * The first release must not clear a state still held by the other device.
+     */
+    memset(aggregate_devices, 0, sizeof(aggregate_devices));
+    for (i = 0; i < 2; ++i) {
+        aggregate_devices[i].fd = (int)(100 + i);
+        aggregate_devices[i].keyboard = 1;
+        aggregate_devices[i].pointer = 1;
+        lh_input_decoder_init(&aggregate_devices[i].decoder);
+    }
+    input.devices = aggregate_devices;
+    input.device_count = 2;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    {
+        LhInputEvent key;
+        memset(&key, 0, sizeof(key));
+        key.kind = LH_INPUT_KEY;
+        key.code = KEY_B;
+        key.value = 1;
+        key_state_set(&aggregate_devices[0].decoder, KEY_B, 1);
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_B] != app_id ||
+            protocol.clients[0].output_count != 2)
+            goto done;
+        key_state_set(&aggregate_devices[1].decoder, KEY_B, 1);
+        if (desktop_input_event(&key, &input) != 0 ||
+            protocol.clients[0].output_count != 2)
+            goto done;
+        key_state_set(&aggregate_devices[0].decoder, KEY_B, 0);
+        key.value = 0;
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_B] != app_id ||
+            protocol.clients[0].output_count != 2)
+            goto done;
+        key_state_set(&aggregate_devices[1].decoder, KEY_B, 0);
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_B] != 0 ||
+            protocol.clients[0].output_count != 3 ||
+            protocol.clients[0].output[2].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[2].event_code != KEY_B ||
+            protocol.clients[0].output[2].event_value != 0)
+            goto done;
+    }
+
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    {
+        LhInputEvent multi_button;
+        memset(&multi_button, 0, sizeof(multi_button));
+        multi_button.kind = LH_INPUT_POINTER_BUTTON;
+        multi_button.code = BTN_LEFT;
+        multi_button.value = 1;
+        input.pointer_x = 320;
+        input.pointer_y = 200;
+        key_state_set(&aggregate_devices[0].decoder, BTN_LEFT, 1);
+        if (desktop_input_event(&multi_button, &input) != 0 ||
+            input.pointer_button_targets[BTN_LEFT] != app_id ||
+            protocol.clients[0].output_count != 1)
+            goto done;
+        key_state_set(&aggregate_devices[1].decoder, BTN_LEFT, 1);
+        if (desktop_input_event(&multi_button, &input) != 0 ||
+            protocol.clients[0].output_count != 1)
+            goto done;
+        key_state_set(&aggregate_devices[0].decoder, BTN_LEFT, 0);
+        multi_button.value = 0;
+        if (desktop_input_event(&multi_button, &input) != 0 ||
+            input.pointer_button_targets[BTN_LEFT] != app_id ||
+            protocol.clients[0].output_count != 1)
+            goto done;
+        key_state_set(&aggregate_devices[1].decoder, BTN_LEFT, 0);
+        if (desktop_input_event(&multi_button, &input) != 0 ||
+            input.pointer_button_targets[BTN_LEFT] != 0 ||
+            protocol.clients[0].output_count != 2 ||
+            protocol.clients[0].output[1].event_kind !=
+                LH_INPUT_POINTER_BUTTON ||
+            protocol.clients[0].output[1].event_code != BTN_LEFT ||
+            protocol.clients[0].output[1].event_value != 0)
+            goto done;
+    }
+    input.devices = NULL;
+    input.device_count = 0;
 
     /* A dropped device releases keys and buttons on their original client. */
     {
