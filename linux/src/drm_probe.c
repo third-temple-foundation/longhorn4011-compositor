@@ -738,20 +738,45 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     return 0;
 }
 
-static void copy_compositor_to_scanout(const LhCompositor *compositor,
-                                       DrmDisplay *display)
+static int copy_compositor_to_scanout(const LhCompositor *compositor,
+                                       DrmDisplay *display,
+                                       const LhRect *damage,
+                                       size_t damage_count)
 {
-    uint32_t y;
-    size_t row_bytes = (size_t)compositor->output.width * sizeof(uint32_t);
+    size_t i;
 
-    for (y = 0; y < compositor->output.height; ++y) {
-        unsigned char *dst = (unsigned char *)display->map +
-                             (size_t)y * display->pitch;
-        const unsigned char *src =
-            (const unsigned char *)compositor->output.pixels +
-            (size_t)y * compositor->output.stride * sizeof(uint32_t);
-        memcpy(dst, src, row_bytes);
+    if (!compositor || !display || !display->map ||
+        (damage_count && !damage)) {
+        errno = EINVAL;
+        return -1;
     }
+    for (i = 0; i < damage_count; ++i) {
+        const LhRect *r = &damage[i];
+        uint64_t right = (uint64_t)(uint32_t)r->x + r->width;
+        uint64_t bottom = (uint64_t)(uint32_t)r->y + r->height;
+        size_t row_bytes;
+        uint32_t y;
+
+        if (r->x < 0 || r->y < 0 ||
+            right > compositor->output.width ||
+            bottom > compositor->output.height ||
+            right > (uint64_t)display->pitch / sizeof(uint32_t)) {
+            errno = ERANGE;
+            return -1;
+        }
+        row_bytes = (size_t)r->width * sizeof(uint32_t);
+        for (y = (uint32_t)r->y; y < (uint32_t)bottom; ++y) {
+            unsigned char *dst = (unsigned char *)display->map +
+                                 (size_t)y * display->pitch +
+                                 (size_t)(uint32_t)r->x * sizeof(uint32_t);
+            const unsigned char *src =
+                (const unsigned char *)compositor->output.pixels +
+                ((size_t)y * compositor->output.stride +
+                 (uint32_t)r->x) * sizeof(uint32_t);
+            memcpy(dst, src, row_bytes);
+        }
+    }
+    return 0;
 }
 
 int lh_drm_compositor_run(const char *path)
@@ -1054,6 +1079,9 @@ int lh_drm_compositor_run(const char *path)
         int active_inputs = 0;
         int events;
         int damaged;
+        LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
+        int full_damage = 0;
+        size_t damage_count = 0;
         int i;
 
         if (g_vt_release_requested && vt_active) {
@@ -1169,13 +1197,22 @@ int lh_drm_compositor_run(const char *path)
             struct timespec idle = {0, 16000000L};
             (void)nanosleep(&idle, NULL);
         }
-        damaged = lh_compositor_compose(&compositor);
+        damaged = lh_compositor_compose_damage(
+            &compositor, damage, LH_COMPOSITOR_MAX_DAMAGE,
+            &full_damage);
         if (damaged < 0) {
             fprintf(stderr, "compositor render failed\n");
             break;
         }
-        if (damaged > 0)
-            copy_compositor_to_scanout(&compositor, &display);
+        if (damaged > 0) {
+            damage_count = (size_t)damaged;
+            if (copy_compositor_to_scanout(&compositor, &display,
+                                           damage, damage_count) != 0) {
+                perror("copy damage to DRM scanout");
+                result = 1;
+                break;
+            }
+        }
     }
 
     if (g_stop_requested)
