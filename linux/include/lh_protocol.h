@@ -1,0 +1,60 @@
+#ifndef LH_PROTOCOL_H
+#define LH_PROTOCOL_H
+
+#include "lh_compositor.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
+#define LH_PROTOCOL_VERSION 1
+#define LH_PROTOCOL_MAX_CLIENTS 16
+#define LH_PROTOCOL_MAX_SURFACE_BYTES (64u * 1024u * 1024u)
+#define LH_PROTOCOL_PATH_SIZE 108
+
+typedef enum LhProtocolType {
+    LH_PROTOCOL_CREATE = 1,
+    LH_PROTOCOL_PRESENT = 2,
+    LH_PROTOCOL_MOVE = 3,
+    LH_PROTOCOL_DESTROY = 4
+} LhProtocolType;
+
+typedef struct LhProtocolMessage {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t type;
+    uint32_t window_id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    LhRect damage;
+    int32_t status;
+} LhProtocolMessage;
+
+typedef struct LhProtocolClient {
+    int fd;
+    int memfd;
+    uid_t uid;
+    uint32_t window_id;
+    uint32_t width;
+    uint32_t height;
+    size_t map_size;
+    const uint32_t *pixels;
+} LhProtocolClient;
+
+typedef struct LhProtocolServer {
+    int fd;
+    char path[LH_PROTOCOL_PATH_SIZE];
+    LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
+} LhProtocolServer;
+
+void lh_protocol_server_init(LhProtocolServer *server);
+int lh_protocol_server_open(LhProtocolServer *server);
+int lh_protocol_server_dispatch(LhProtocolServer *server,
+                                LhCompositor *compositor);
+void lh_protocol_server_close(LhProtocolServer *server,
+                              LhCompositor *compositor);
+
+#endif
