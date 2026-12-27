@@ -43,6 +43,11 @@ typedef struct DrmDisplay {
     int modeset_active;
 } DrmDisplay;
 
+static int copy_compositor_to_scanout(const LhCompositor *compositor,
+                                      DrmDisplay *display,
+                                      const LhRect *damage,
+                                      size_t damage_count);
+
 static volatile sig_atomic_t g_stop_requested;
 static volatile sig_atomic_t g_vt_release_requested;
 static volatile sig_atomic_t g_vt_acquire_requested;
