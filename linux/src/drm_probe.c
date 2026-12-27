@@ -454,9 +454,6 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
     memset(&display, 0, sizeof(display));
     memset(&pick, 0, sizeof(pick));
     memset(&action, 0, sizeof(action));
-    memset(&vt_action, 0, sizeof(vt_action));
-    memset(&old_vt_mode, 0, sizeof(old_vt_mode));
-    memset(&process_vt_mode, 0, sizeof(process_vt_mode));
     display.fd = -1;
     display.map = MAP_FAILED;
 
@@ -471,27 +468,7 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         return 1;
     }
 
-    tty_fd = open("/dev/tty", O_RDWR | O_CLOEXEC);
-    if (tty_fd < 0) {
-        perror("open controlling VT");
-        goto done;
-    }
-    {
-        const char *tty_path = ttyname(tty_fd);
-        int tty_number = 0;
-        if (!tty_path || sscanf(tty_path, "/dev/tty%d", &tty_number) != 1 ||
-            ioctl(tty_fd, VT_GETSTATE, &vt_state) != 0 ||
-            vt_state.v_active != (unsigned short)tty_number ||
-            ioctl(tty_fd, VT_GETMODE, &old_vt_mode) != 0 ||
-            ioctl(tty_fd, KDGETMODE, &old_kd_mode) != 0) {
-            fprintf(stderr, "run from the active /dev/ttyN virtual terminal\\n");
-            goto done;
-        }
-    }
-
     g_stop_requested = 0;
-    g_vt_release_requested = 0;
-    g_vt_acquire_requested = 0;
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     action.sa_flags = 0;
@@ -505,39 +482,6 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
         goto done;
     }
     term_installed = 1;
-
-    vt_action.sa_handler = on_vt_release;
-    sigemptyset(&vt_action.sa_mask);
-    vt_action.sa_flags = 0;
-    if (sigaction(SIGUSR1, &vt_action, &old_usr1) != 0) {
-        perror("sigaction(SIGUSR1)");
-        goto done;
-    }
-    usr1_installed = 1;
-    vt_action.sa_handler = on_vt_acquire;
-    if (sigaction(SIGUSR2, &vt_action, &old_usr2) != 0) {
-        perror("sigaction(SIGUSR2)");
-        goto done;
-    }
-    usr2_installed = 1;
-
-    process_vt_mode = old_vt_mode;
-    process_vt_mode.mode = VT_PROCESS;
-    process_vt_mode.waitv = 0;
-    process_vt_mode.relsig = SIGUSR1;
-    process_vt_mode.acqsig = SIGUSR2;
-    process_vt_mode.frsig = 0;
-    if (ioctl(tty_fd, VT_SETMODE, &process_vt_mode) != 0) {
-        perror("VT_SETMODE(VT_PROCESS)");
-        goto done;
-    }
-    vt_ready = 1;
-    if (ioctl(tty_fd, KDSETMODE, KD_GRAPHICS) != 0) {
-        perror("KDSETMODE(KD_GRAPHICS)");
-        goto done;
-    }
-    kd_changed = 1;
-    vt_active = 1;
 
     rc = drmIsMaster(display.fd);
     if (rc != 1) {
@@ -565,11 +509,7 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
     }
 
     if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
-        fprintf(stderr, "selected display mode is too small\\n");
-        goto done;
-    }
-    if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
-        fprintf(stderr, "selected display mode is too small\\n");
+        fprintf(stderr, "selected display mode is too small\n");
         goto done;
     }
     display.crtc_id = pick.crtc_id;
@@ -805,7 +745,27 @@ int lh_drm_compositor_run(const char *path)
         return 1;
     }
 
+    tty_fd = open("/dev/tty", O_RDWR | O_CLOEXEC);
+    if (tty_fd < 0) {
+        perror("open controlling VT");
+        goto done;
+    }
+    {
+        const char *tty_path = ttyname(tty_fd);
+        int tty_number = 0;
+        if (!tty_path || sscanf(tty_path, "/dev/tty%d", &tty_number) != 1 ||
+            ioctl(tty_fd, VT_GETSTATE, &vt_state) != 0 ||
+            vt_state.v_active != (unsigned short)tty_number ||
+            ioctl(tty_fd, VT_GETMODE, &old_vt_mode) != 0 ||
+            ioctl(tty_fd, KDGETMODE, &old_kd_mode) != 0) {
+            fprintf(stderr, "run from the active /dev/ttyN virtual terminal\\n");
+            goto done;
+        }
+    }
+
     g_stop_requested = 0;
+    g_vt_release_requested = 0;
+    g_vt_acquire_requested = 0;
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     action.sa_flags = 0;
@@ -819,6 +779,39 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     term_installed = 1;
+
+    vt_action.sa_handler = on_vt_release;
+    sigemptyset(&vt_action.sa_mask);
+    vt_action.sa_flags = 0;
+    if (sigaction(SIGUSR1, &vt_action, &old_usr1) != 0) {
+        perror("sigaction(SIGUSR1)");
+        goto done;
+    }
+    usr1_installed = 1;
+    vt_action.sa_handler = on_vt_acquire;
+    if (sigaction(SIGUSR2, &vt_action, &old_usr2) != 0) {
+        perror("sigaction(SIGUSR2)");
+        goto done;
+    }
+    usr2_installed = 1;
+
+    process_vt_mode = old_vt_mode;
+    process_vt_mode.mode = VT_PROCESS;
+    process_vt_mode.waitv = 0;
+    process_vt_mode.relsig = SIGUSR1;
+    process_vt_mode.acqsig = SIGUSR2;
+    process_vt_mode.frsig = 0;
+    if (ioctl(tty_fd, VT_SETMODE, &process_vt_mode) != 0) {
+        perror("VT_SETMODE(VT_PROCESS)");
+        goto done;
+    }
+    vt_ready = 1;
+    if (ioctl(tty_fd, KDSETMODE, KD_GRAPHICS) != 0) {
+        perror("KDSETMODE(KD_GRAPHICS)");
+        goto done;
+    }
+    kd_changed = 1;
+    vt_active = 1;
 
     rc = drmIsMaster(display.fd);
     if (rc != 1) {
