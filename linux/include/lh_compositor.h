@@ -27,6 +27,9 @@ typedef struct LhCompositor {
     LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
     size_t damage_count;
     unsigned int full_damage;
+    int32_t cursor_x;
+    int32_t cursor_y;
+    unsigned int cursor_visible;
 } LhCompositor;
 
 int lh_compositor_init(LhCompositor *compositor, uint32_t width,
@@ -49,6 +52,8 @@ LhSurface *lh_compositor_window_surface(LhCompositor *compositor,
 int lh_compositor_window_damage(LhCompositor *compositor, uint32_t id,
                                 LhRect local_damage);
 int lh_compositor_damage(LhCompositor *compositor, LhRect screen_damage);
+int lh_compositor_cursor_move(LhCompositor *compositor, int32_t x, int32_t y);
+int lh_compositor_cursor_set_visible(LhCompositor *compositor, int visible);
 int lh_compositor_compose(LhCompositor *compositor);
 int lh_compositor_self_test(void);
 
