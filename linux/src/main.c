@@ -29,13 +29,39 @@ static int parse_seconds(const char *text, unsigned int *seconds)
     return 0;
 }
 
+static int run_self_tests(void)
+{
+    int failed = 0;
+
+    if (lh_drm_self_test() == 0)
+        puts("DRM_MEMORY_TEST=PASS");
+    else {
+        puts("DRM_MEMORY_TEST=FAIL");
+        failed = 1;
+    }
+
+    if (lh_input_self_test() == 0)
+        puts("EVDEV_DECODER_TEST=PASS");
+    else {
+        puts("EVDEV_DECODER_TEST=FAIL");
+        failed = 1;
+    }
+
+    if (lh_surface_self_test() == 0)
+        puts("SOFTWARE_SURFACE_TEST=PASS");
+    else {
+        puts("SOFTWARE_SURFACE_TEST=FAIL");
+        failed = 1;
+    }
+
+    puts(failed ? "SELF_TEST=FAIL" : "SELF_TEST=PASS");
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "--self-test") == 0) {
-        int rc = lh_drm_self_test();
-        puts(rc == 0 ? "SELF_TEST=PASS" : "SELF_TEST=FAIL");
-        return rc == 0 ? 0 : 1;
-    }
+    if (argc == 2 && strcmp(argv[1], "--self-test") == 0)
+        return run_self_tests();
 
     if (argc == 3 && strcmp(argv[1], "--probe") == 0)
         return lh_drm_probe(argv[2]);
