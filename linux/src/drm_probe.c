@@ -716,7 +716,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                                  input->pointer_y);
             if (id) {
                 (void)lh_compositor_focus(input->compositor, id);
-                if (id != input->bar_window && id != input->taskbar_window &&\n                    id != input->sidebar_window) {
+                if (id != input->bar_window && id != input->taskbar_window &&
+                    id != input->sidebar_window) {
                     int32_t x, y;
                     if (lh_compositor_window_get_geometry(
                             input->compositor, id, &x, &y, NULL, NULL) == 0) {
@@ -985,7 +986,7 @@ int lh_drm_compositor_run(const char *path)
         fprintf(stderr, "LOCAL_CLIENTS=DISABLED: %s\n", strerror(errno));
 
     if (lh_shell_create(&compositor, &shell) != 0) {
-        fprintf(stderr, "create native Plex shell failed\\n");
+        fprintf(stderr, "create native Plex shell failed\n");
         goto done;
     }
     input.compositor = &compositor;
