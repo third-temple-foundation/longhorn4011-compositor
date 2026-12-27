@@ -58,6 +58,55 @@ static int send_reply(int fd, const LhProtocolMessage *request,
     return sent == (ssize_t)sizeof(reply) ? 0 : -1;
 }
 
+static int remove_stale_socket(const char *path)
+{
+    struct sockaddr_un address;
+    struct stat before, after;
+    int probe;
+    int saved;
+
+    if (lstat(path, &before) != 0)
+        return errno == ENOENT ? 0 : -1;
+    if (!S_ISSOCK(before.st_mode) || before.st_uid != geteuid()) {
+        errno = EEXIST;
+        return -1;
+    }
+
+    probe = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (probe < 0)
+        return -1;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    if (snprintf(address.sun_path, sizeof(address.sun_path), "%s",
+                 path) >= (int)sizeof(address.sun_path)) {
+        close(probe);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (connect(probe, (struct sockaddr *)&address, sizeof(address)) == 0) {
+        close(probe);
+        errno = EADDRINUSE;
+        return -1;
+    }
+    saved = errno;
+    close(probe);
+    if (saved != ECONNREFUSED && saved != ENOENT) {
+        errno = saved;
+        return -1;
+    }
+
+    if (lstat(path, &after) != 0)
+        return errno == ENOENT ? 0 : -1;
+    if (before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+        !S_ISSOCK(after.st_mode) || after.st_uid != geteuid()) {
+        errno = EAGAIN;
+        return -1;
+    }
+    if (unlink(path) != 0 && errno != ENOENT)
+        return -1;
+    return 0;
+}
+
 int lh_protocol_server_open(LhProtocolServer *server)
 {
     const char *runtime_dir;
@@ -93,6 +142,9 @@ int lh_protocol_server_open(LhProtocolServer *server)
         errno = ENAMETOOLONG;
         return -1;
     }
+
+    if (remove_stale_socket(server->path) != 0)
+        return -1;
 
     fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0)
