@@ -109,7 +109,7 @@ NATIVE COMPOSITOR SESSION
 
 This takes over one connected DRM output and runs the native software
 scene. ESC exits, TAB switches focus, left click focuses a window, and
-left-drag moves the main window.
+left-drag moves application windows.
 A software pointer is drawn over the scene. Run only on the active
 dedicated Linux VT after the display manager releases DRM master.
 
