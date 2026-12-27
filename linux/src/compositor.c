@@ -83,6 +83,44 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
     c->damage[c->damage_count++] = r;
 }
 
+static void draw_cursor_region(LhCompositor *c, const LhRect *damage)
+{
+    static const char *shape[16] = {
+        "B.........", "BB........", "BWB.......", "BWWB......",
+        "BWWWB.....", "BWWWWB....", "BWWWWWB...", "BWWWWWWB..",
+        "BWWWWWWWB.", "BWWWWBBBBB", "BWBWB.....", "BB.BB.....",
+        "B...BB....", ".....BB...", ".....BB...", "......BB.."
+    };
+    int y;
+
+    if (!c->cursor_visible)
+        return;
+    for (y = 0; y < 16; ++y) {
+        int x;
+        int64_t sy = (int64_t)c->cursor_y + y;
+        if (sy < damage->y ||
+            sy >= (int64_t)damage->y + damage->height ||
+            sy < 0 || sy >= c->output.height)
+            continue;
+        for (x = 0; x < 10; ++x) {
+            int64_t sx = (int64_t)c->cursor_x + x;
+            uint32_t color;
+            if (sx < damage->x ||
+                sx >= (int64_t)damage->x + damage->width ||
+                sx < 0 || sx >= c->output.width)
+                continue;
+            if (shape[y][x] == 'B')
+                color = UINT32_C(0x00000000);
+            else if (shape[y][x] == 'W')
+                color = UINT32_C(0x00ffffff);
+            else
+                continue;
+            c->output.pixels[(size_t)sy * c->output.stride +
+                             (size_t)sx] = color;
+        }
+    }
+}
+
 static void draw_window_region(LhCompositor *c,
                                const LhCompositorWindow *w,
                                const LhRect *damage)
@@ -300,6 +338,35 @@ int lh_compositor_window_damage(LhCompositor *c, uint32_t id,
     return 0;
 }
 
+int lh_compositor_cursor_move(LhCompositor *c, int32_t x, int32_t y)
+{
+    if (!c || !c->output.pixels)
+        return -1;
+    if (c->cursor_visible)
+        damage_bounds(c, c->cursor_x, c->cursor_y, 10, 16);
+    c->cursor_x = x;
+    c->cursor_y = y;
+    c->cursor_visible = 1;
+    damage_bounds(c, c->cursor_x, c->cursor_y, 10, 16);
+    return 0;
+}
+
+int lh_compositor_cursor_set_visible(LhCompositor *c, int visible)
+{
+    unsigned int next = visible != 0;
+
+    if (!c || !c->output.pixels)
+        return -1;
+    if (c->cursor_visible != next) {
+        if (c->cursor_visible)
+            damage_bounds(c, c->cursor_x, c->cursor_y, 10, 16);
+        c->cursor_visible = next;
+        if (c->cursor_visible)
+            damage_bounds(c, c->cursor_x, c->cursor_y, 10, 16);
+    }
+    return 0;
+}
+
 int lh_compositor_damage(LhCompositor *c, LhRect screen)
 {
     if (!c || !c->output.pixels)
@@ -337,6 +404,7 @@ int lh_compositor_compose(LhCompositor *c)
         }
         for (j = 0; j < c->window_count; ++j)
             draw_window_region(c, &c->windows[j], r);
+        draw_cursor_region(c, r);
     }
 
     c->damage_count = 0;
@@ -386,6 +454,15 @@ int lh_compositor_self_test(void)
         c.focused_id != back_id ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x00aa0000))
+        goto done;
+
+    if (lh_compositor_cursor_move(&c, 1, 1) != 0 ||
+        lh_compositor_compose(&c) < 1 ||
+        c.output.pixels[1 * 8 + 1] != UINT32_C(0x00000000) ||
+        lh_compositor_cursor_move(&c, 6, 4) != 0 ||
+        lh_compositor_compose(&c) < 1 ||
+        c.output.pixels[1 * 8 + 1] != UINT32_C(0x00aa0000) ||
+        c.output.pixels[4 * 8 + 6] != UINT32_C(0x00000000))
         goto done;
 
     if (lh_compositor_window_move(&c, front_id, 6, 4) != 0 ||
