@@ -17,6 +17,7 @@ typedef struct LhCompositorWindow {
     int32_t y;
     unsigned int visible;
     unsigned int decorated;
+    uint8_t opacity;
     char title[LH_COMPOSITOR_TITLE_SIZE];
     LhSurface surface;
 } LhCompositorWindow;
@@ -52,6 +53,8 @@ int lh_compositor_focus(LhCompositor *compositor, uint32_t id);
 int lh_compositor_focus_next(LhCompositor *compositor);
 int lh_compositor_window_set_title(LhCompositor *compositor, uint32_t id,
                                    const char *title);
+int lh_compositor_window_set_opacity(LhCompositor *compositor, uint32_t id,
+                                     unsigned int opacity);
 uint32_t lh_compositor_hit_test(const LhCompositor *compositor, int32_t x,
                                 int32_t y);
 int lh_compositor_window_get_geometry(const LhCompositor *compositor,

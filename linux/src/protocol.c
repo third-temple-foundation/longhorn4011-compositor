@@ -620,6 +620,17 @@ static int handle_client_message(LhProtocolClient *client,
                            message.title) != 0) {
                 status = -errno;
             }
+        } else if (message.type == LH_PROTOCOL_OPACITY) {
+            if (!client->window_id ||
+                message.window_id != client->window_id) {
+                status = -EINVAL;
+            } else if (message.opacity > UINT8_MAX) {
+                status = -ERANGE;
+            } else if (lh_compositor_window_set_opacity(
+                           compositor, client->window_id,
+                           message.opacity) != 0) {
+                status = -errno;
+            }
         } else if (message.type == LH_PROTOCOL_DESTROY) {
             if (!client->window_id ||
                 message.window_id != client->window_id) {

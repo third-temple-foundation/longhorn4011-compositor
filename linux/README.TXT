@@ -81,7 +81,9 @@ SURFACES
 - compositor returns the exact rendered damage snapshot to the scanout path
 - DRM copies only damaged rows and columns into the dumb scanout buffer
 - scanout copy validates output bounds, pitch and mapped buffer size
-- opaque XRGB window surfaces; no alpha blending, blur or GPU acceleration
+- XRGB window surfaces with per-window software opacity blending (0..255)
+- shell taskbar, sidebar and launcher use translucent opacity values
+- no per-pixel alpha channel, blur, GPU acceleration or vblank sync
 - fixed 64-window scene limit; up to 16 same-UID local clients
 - server-side titlebars and close controls for application windows
 - cooperative close events delivered to owning client processes
@@ -114,6 +116,7 @@ Operations:
 - PRESENT a bounded damage rectangle
 - MOVE the client window
 - TITLE updates the server-side titlebar
+- OPACITY controls software blend opacity from 0 (transparent) to 255 (opaque)
 - DESTROY the client window
 
 The compositor owns titlebars and close controls. Clicking close queues
@@ -132,9 +135,10 @@ The server sends focus transitions and normalized key/pointer events to
 the focused client. Application surfaces receive an opaque server-side
 titlebar and close control. Close is a cooperative request, not process
 termination. The Start menu can close the focused client and dismiss
-itself. The shell remains opaque XRGB chrome, not full Plex glass.
-Clipboard, text input and a full application lifecycle manager remain
-unimplemented.
+itself. The taskbar, sidebar and launcher use software opacity blending over
+lower scene layers. The shell still has no per-pixel alpha channel, blur
+or full Plex glass effects. Clipboard, text input and a full application
+lifecycle manager remain unimplemented.
 
 NATIVE COMPOSITOR SESSION
 ------------------------
@@ -179,7 +183,7 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - clipboard, text input and application lifecycle manager
-- alpha blending, blur and Plex glass effects
+- per-pixel alpha, blur and full Plex glass effects
 - atomic KMS, page flipping, vblank scheduling and multi-output layout
 - GPU acceleration
 - verified hardware operation on a physical DRM/KMS device

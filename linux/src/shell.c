@@ -181,6 +181,9 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
                           UINT32_C(0x00d6f3ff));
     text(surface, 35, 18, "START", UINT32_C(0x00ffffff));
     text(surface, 122, 18, "LONGHORN 4011", UINT32_C(0x00d8e8f2));
+    if (lh_compositor_window_set_opacity(compositor,
+            shell->taskbar_window, 224) != 0)
+        return -1;
     (void)lh_compositor_window_damage(compositor, shell->taskbar_window,
                                       (LhRect){0, 0, width, task_height});
 
@@ -200,6 +203,9 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
     text(surface, 14, 132, "DRM KMS", UINT32_C(0x003c5668));
     text(surface, 14, 160, "EVDEV INPUT", UINT32_C(0x003c5668));
     text(surface, 14, 188, "XRGB32 OUTPUT", UINT32_C(0x003c5668));
+    if (lh_compositor_window_set_opacity(compositor,
+            shell->sidebar_window, 216) != 0)
+        return -1;
     (void)lh_compositor_window_damage(compositor, shell->sidebar_window,
                                       (LhRect){0, 0, side_width, side_height});
 
@@ -255,6 +261,9 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
                           (LhRect){12, 70, shell->launcher_width - 24, 1},
                           UINT32_C(0x007b929f));
     text(surface, 16, 102, "DISMISS MENU", UINT32_C(0x00243d50));
+    if (lh_compositor_window_set_opacity(compositor,
+            shell->launcher_window, 232) != 0)
+        return -1;
     (void)lh_compositor_window_damage(compositor, shell->launcher_window,
         (LhRect){0, 0, shell->launcher_width, shell->launcher_height});
     if (lh_compositor_window_set_visible(compositor,

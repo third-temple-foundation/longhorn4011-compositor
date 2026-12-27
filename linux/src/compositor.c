@@ -300,7 +300,31 @@ static void draw_window_region(LhCompositor *c,
         const uint32_t *src = w->surface.pixels +
             (size_t)(y - w->y) * w->surface.stride +
             (size_t)(left - w->x);
-        memcpy(dst, src, (size_t)(right - left) * sizeof(uint32_t));
+        size_t count = (size_t)(right - left);
+
+        if (w->opacity == UINT8_MAX) {
+            memcpy(dst, src, count * sizeof(uint32_t));
+        } else if (w->opacity != 0) {
+            unsigned int alpha = w->opacity;
+            unsigned int inverse = UINT8_MAX - alpha;
+            size_t x;
+
+            for (x = 0; x < count; ++x) {
+                uint32_t source = src[x];
+                uint32_t target = dst[x];
+                uint32_t red =
+                    (((source >> 16) & 0xffu) * alpha +
+                     ((target >> 16) & 0xffu) * inverse + 127u) / 255u;
+                uint32_t green =
+                    (((source >> 8) & 0xffu) * alpha +
+                     ((target >> 8) & 0xffu) * inverse + 127u) / 255u;
+                uint32_t blue =
+                    ((source & 0xffu) * alpha +
+                     (target & 0xffu) * inverse + 127u) / 255u;
+
+                dst[x] = (red << 16) | (green << 8) | blue;
+            }
+        }
     }
 }
 
@@ -362,6 +386,7 @@ int lh_compositor_window_create(LhCompositor *c, int32_t x, int32_t y,
     w->x = x;
     w->y = y;
     w->visible = 1;
+    w->opacity = UINT8_MAX;
     ++c->window_count;
     c->next_id = id + 1;
     if (!c->next_id)
@@ -517,6 +542,27 @@ int lh_compositor_window_set_title(LhCompositor *c, uint32_t id,
     w->title[i] = '\0';
     w->decorated = 1;
     damage_window_bounds(c, w);
+    return 0;
+}
+
+int lh_compositor_window_set_opacity(LhCompositor *c, uint32_t id,
+                                     unsigned int opacity)
+{
+    LhCompositorWindow *w = find_window(c, id, NULL);
+
+    if (!w) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (opacity > UINT8_MAX) {
+        errno = ERANGE;
+        return -1;
+    }
+    if (w->opacity != opacity) {
+        damage_window_bounds(c, w);
+        w->opacity = (uint8_t)opacity;
+        damage_window_bounds(c, w);
+    }
     return 0;
 }
 
@@ -840,6 +886,40 @@ done:
         return result;
 
     {
+        uint32_t opacity_id;
+        LhSurface *opacity_surface;
+
+        if (lh_compositor_init(&c, 4, 4,
+                               UINT32_C(0x00102030)) != 0)
+            return 1;
+        if (lh_compositor_window_create(&c, 1, 1, 1, 1,
+                                        &opacity_id) != 0)
+            goto opacity_fail;
+        opacity_surface = lh_compositor_window_surface(&c, opacity_id);
+        if (!opacity_surface ||
+            lh_surface_fill(opacity_surface, (LhRect){0, 0, 1, 1},
+                            UINT32_C(0x00e04020)) != 0 ||
+            lh_compositor_window_set_opacity(&c, opacity_id, 128) != 0 ||
+            lh_compositor_window_damage(&c, opacity_id,
+                                        (LhRect){0, 0, 1, 1}) != 0 ||
+            lh_compositor_compose(&c) < 1 ||
+            c.output.pixels[1 * 4 + 1] != UINT32_C(0x00783028))
+            goto opacity_fail;
+        if (lh_compositor_window_set_opacity(&c, opacity_id, 0) != 0 ||
+            lh_compositor_compose(&c) < 1 ||
+            c.output.pixels[1 * 4 + 1] != UINT32_C(0x00102030))
+            goto opacity_fail;
+        if (lh_compositor_window_set_opacity(&c, opacity_id, 255) != 0 ||
+            lh_compositor_compose(&c) < 1 ||
+            c.output.pixels[1 * 4 + 1] != UINT32_C(0x00e04020))
+            goto opacity_fail;
+        errno = 0;
+        if (lh_compositor_window_set_opacity(&c, opacity_id, 256) != -1 ||
+            errno != ERANGE)
+            goto opacity_fail;
+        lh_compositor_destroy(&c);
+    }
+    {
         uint32_t decorated_id;
         LhSurface *decorated_surface;
 
@@ -879,6 +959,10 @@ done:
     return 0;
 
 decoration_fail:
+    lh_compositor_destroy(&c);
+    return 1;
+
+opacity_fail:
     lh_compositor_destroy(&c);
     return 1;
 }

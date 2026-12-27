@@ -34,6 +34,11 @@ int main(void)
         lh_client_close(&client);
         return 1;
     }
+    if (lh_client_set_opacity(&client, 224) != 0) {
+        perror("set demo opacity");
+        lh_client_close(&client);
+        return 1;
+    }
 
     if (lh_client_present(&client,
                           (LhRect){0, 0, client.width, client.height}) != 0) {

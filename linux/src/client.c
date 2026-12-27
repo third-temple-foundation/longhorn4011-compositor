@@ -589,6 +589,27 @@ int lh_client_set_title(LhClient *client, const char *title)
     return transact(client, &message, -1);
 }
 
+int lh_client_set_opacity(LhClient *client, uint32_t opacity)
+{
+    LhProtocolMessage message;
+
+    if (!client || !client->window_id) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (opacity > UINT8_MAX) {
+        errno = ERANGE;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_OPACITY;
+    message.window_id = client->window_id;
+    message.opacity = opacity;
+    return transact(client, &message, -1);
+}
+
 int lh_client_move(LhClient *client, int32_t x, int32_t y)
 {
     LhProtocolMessage message;
