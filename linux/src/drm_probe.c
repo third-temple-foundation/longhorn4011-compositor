@@ -1642,6 +1642,7 @@ int lh_drm_compositor_run(const char *path)
     puts("ESC exits; TAB switches focus; click focuses; drag moves app windows.");
     fflush(stdout);
 
+    result = 0;
     while (!g_stop_requested) {
         int active_inputs = 0;
         int events;
@@ -1832,6 +1833,7 @@ int lh_drm_compositor_run(const char *path)
             &full_damage);
         if (damaged < 0) {
             fprintf(stderr, "compositor render failed\n");
+            result = 1;
             break;
         }
         if (damaged > 0) {
@@ -1875,9 +1877,6 @@ int lh_drm_compositor_run(const char *path)
             }
         }
     }
-
-    if (g_stop_requested)
-        result = 0;
 
 done:
     if (display.page_flip_pending && display.fd >= 0) {
