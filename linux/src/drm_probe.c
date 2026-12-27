@@ -1130,7 +1130,13 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             if (lh_compositor_window_get_geometry(input->compositor,
                                                   input->drag_id,
                                                   NULL, NULL,
-                                                  &width, &height) == 0) {
+                                                  &width, &height) != 0) {
+                /*
+                 * The client may destroy its window while a button is held.
+                 * Do not keep swallowing pointer motion for a dead window.
+                 */
+                input->drag_id = 0;
+            } else {
                 int64_t next_x = (int64_t)input->pointer_x -
                                  input->drag_offset_x;
                 int64_t next_y = (int64_t)input->pointer_y -
@@ -1270,6 +1276,7 @@ int lh_drm_desktop_input_self_test(void)
     DesktopInput input;
     LhInputEvent button;
     LhInputEvent tab;
+    LhInputEvent motion;
     uint32_t app_id = 0;
     uint32_t second_app_id = 0;
     int pair[2] = {-1, -1};
@@ -1445,6 +1452,18 @@ int lh_drm_desktop_input_self_test(void)
     if (desktop_input_event(&button, &input) != 0 ||
         desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 5)
+        goto done;
+
+    input.drag_id = app_id;
+    if (lh_compositor_window_destroy(&compositor, app_id) != 0)
+        goto done;
+    protocol.clients[0].window_id = 0;
+    memset(&motion, 0, sizeof(motion));
+    motion.kind = LH_INPUT_POINTER_REL;
+    motion.code = REL_X;
+    motion.value = 1;
+    if (desktop_input_event(&motion, &input) != 0 ||
+        input.drag_id != 0)
         goto done;
 
     result = 0;
