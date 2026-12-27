@@ -330,11 +330,14 @@ static void blur_backdrop_region(LhCompositor *c,
     int64_t damage_bottom = (int64_t)damage->y + damage->height;
     int64_t copy_left, copy_top, copy_right, copy_bottom;
     unsigned int radius = w->backdrop_blur_radius;
+    size_t required_pixels;
+    size_t line_count;
     int64_t y;
 
     if (!radius || !w->opacity ||
         w->opacity == UINT8_MAX ||
-        w->pixel_format != LH_PIXEL_FORMAT_XRGB32 || !c->blur_scratch)
+        w->pixel_format != LH_PIXEL_FORMAT_XRGB32 ||
+        !c->blur_scratch || !c->blur_line)
         return;
     if (right > damage_right) right = damage_right;
     if (bottom > damage_bottom) bottom = damage_bottom;
@@ -353,6 +356,19 @@ static void blur_backdrop_region(LhCompositor *c,
     if (copy_top < 0) copy_top = 0;
     if (copy_right > c->output.width) copy_right = c->output.width;
     if (copy_bottom > c->output.height) copy_bottom = c->output.height;
+
+    /*
+     * Validate every scratch extent before touching output. A failed
+     * invariant must leave the scene unchanged, not half blurred.
+     */
+    if (!c->output.height ||
+        (size_t)c->output.stride > SIZE_MAX / c->output.height)
+        return;
+    required_pixels = (size_t)c->output.stride * c->output.height;
+    line_count = (size_t)(copy_bottom - copy_top);
+    if (required_pixels > c->blur_scratch_pixels ||
+        line_count > c->blur_line_pixels || !line_count)
+        return;
 
     /*
      * Snapshot only the source rectangle. The horizontal pass writes its
@@ -406,11 +422,8 @@ static void blur_backdrop_region(LhCompositor *c,
          * blurred rows into subsequent rows.
          */
         for (x = left; x < right; ++x) {
-            size_t line_count = (size_t)(copy_bottom - copy_top);
             size_t row;
 
-            if (!c->blur_line || line_count > c->blur_line_pixels)
-                return;
             for (row = 0; row < line_count; ++row) {
                 size_t offset = ((size_t)copy_top + row) *
                                 c->output.stride + (size_t)x;
