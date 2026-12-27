@@ -3,10 +3,11 @@ LONGHORN 4011 PLEX — LINUX NATIVE PORT
 
 STATUS
 ------
-NATIVE DRM/KMS PROBE + DUMB-BUFFER TEST.
+NATIVE DRM/KMS SCANOUT + DUMB-BUFFER TEST.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
-SOFTWARE SURFACE PRIMITIVES.
-NOT A RUNNABLE DESKTOP COMPOSITOR YET.
+DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
+MINIMAL INTERACTIVE DRM SESSION VIA --run.
+NO VT HANDOFF OR HOTPLUG SUPPORT YET.
 
 GOAL
 ----
@@ -31,7 +32,7 @@ replace the Linux kernel or ship its own GPU kernel driver.
 
 DISPLAY PATH
 ------------
-DRM/KMS -> dumb buffer -> mmap -> XRGB8888 software pattern -> scanout
+DRM/KMS -> dumb buffer -> mmap -> XRGB8888 software compositor -> scanout
 Dumb buffers are CPU-renderable scanout allocations, not GPU acceleration.
 
 INPUT PATH
@@ -46,7 +47,8 @@ INPUT PATH
 - handle EINTR, EAGAIN, EOF and device removal
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
-- no hotplug monitor or key/pointer state synchronization yet
+- startup discovery only; no hotplug monitor or key/pointer state resync
+- relative pointer coordinates; absolute pointer calibration not implemented
 
 Inspect devices:
     ./build/lh-linux --input-list
@@ -63,7 +65,9 @@ SURFACES
 - clipped rectangle fill
 - clipped source-to-destination blit
 - synthetic bounds and clipping tests
-- no alpha compositing, damage regions or window stack yet
+- damage rectangles with bounded queue and full-frame overflow fallback
+- opaque XRGB window surfaces; no alpha blending or GPU acceleration
+- fixed 64-window scene limit; no external application surface protocol
 
 BUILD AND TEST
 --------------
@@ -71,6 +75,20 @@ BUILD AND TEST
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests.
+
+NATIVE COMPOSITOR SESSION
+------------------------
+    ./build/lh-linux --run /dev/dri/cardN
+
+This takes over one connected DRM output and runs the native software
+scene. ESC exits, TAB switches focus, and left click raises a window.
+Run only on a dedicated Linux VT after the display manager releases
+DRM master. Do not run from an existing graphical desktop.
+
+The session currently uses one dumb scanout buffer and CPU rendering.
+No page flipping or vblank synchronization is implemented. A VT switch
+or DRM master revocation is not yet handled as a resumable session.
+Use SIGINT/ESC for normal shutdown and display restoration.
 
 DRM INSPECTION
 -------------
@@ -94,19 +112,20 @@ NOT IMPLEMENTED
 - evdev hotplug and input-state synchronization
 - VT/session ownership and DRM master handoff
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
-- input focus and window routing
+- VT/session ownership and DRM master handoff
+- evdev hotplug and input-state synchronization
+- atomic KMS, page flipping, vblank scheduling, multi-output layout
 - application surface protocol
-- window lifecycle, stacking and damage tracking
 - alpha blending and GPU acceleration
 - Plex decorations, taskbar, Start menu, sidebar and wallpaper
 
 NEXT
 ----
-1. Add hotplug handling and input state synchronization.
-2. Add damage tracking and software pixel compositing.
-3. Build a minimal scene and window stack.
-4. Define this project's application surface protocol.
-5. Port Plex chrome and shell after the native display path is stable.
+1. Add VT release/acquire handling and DRM master restoration.
+2. Add hotplug monitoring and input state synchronization.
+3. Add cursor rendering, alpha surfaces and page-flipped scanout.
+4. Define the application surface protocol and client lifecycle.
+5. Build Plex chrome, taskbar, Start menu, sidebar and wallpaper.
 
 LICENSE / ASSETS
 ----------------
