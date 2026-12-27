@@ -864,7 +864,13 @@ damage_tests_done:
             goto background_fail;
         lh_compositor_destroy(&c);
     }
+    goto background_test_done;
 
+background_fail:
+    lh_compositor_destroy(&c);
+    return 1;
+
+background_test_done:
     stage = 1;
     if (lh_compositor_init(&c, 8, 6, UINT32_C(0x00101010)) != 0)
         return 1;
@@ -947,9 +953,6 @@ damage_tests_done:
         goto done;
 
     result = 0;
-background_fail:
-    lh_compositor_destroy(&c);
-    return 1;
 
 done:
     if (result)
