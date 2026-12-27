@@ -116,7 +116,7 @@ BUILD AND TEST
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests, including protocol backpressure, client transport,
-damage snapshot, dirty-scanout bounds, overlapping surface blits,
+damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
 absolute-pointer queue coalescing and shell/application input routing.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled.

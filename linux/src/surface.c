@@ -167,6 +167,24 @@ int lh_surface_self_test(void)
             goto done;
     }
 
+    for (size_t y_index = 0; y_index < overlap.height; ++y_index) {
+        for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+            overlap.pixels[y_index * overlap.stride + x_index] =
+                (uint32_t)(y_index * 10 + x_index + 1);
+        }
+    }
+    if (lh_surface_blit(&overlap, &overlap, -1, 0) != 0)
+        goto done;
+    for (size_t y_index = 0; y_index < overlap.height; ++y_index) {
+        for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+            uint32_t expected = (uint32_t)(y_index * 10 + x_index +
+                (x_index + 1 < overlap.width ? 2 : 1));
+            if (overlap.pixels[y_index * overlap.stride + x_index] !=
+                expected)
+                goto done;
+        }
+    }
+
     result = 0;
 done:
     lh_surface_destroy(&overlap);
