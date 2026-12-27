@@ -260,6 +260,115 @@ static int transact(LhClient *client, LhProtocolMessage *message,
     return 0;
 }
 
+int lh_client_transport_self_test(void)
+{
+    LhClient client;
+    LhProtocolMessage message;
+    int pair[2];
+    int pipefd[2];
+
+    memset(&client, 0, sizeof(client));
+    client.fd = -1;
+    client.memfd = -1;
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0)
+        return 1;
+    client.fd = pair[0];
+    client.window_id = 9;
+    errno = 0;
+    if (transact(&client, &(LhProtocolMessage){
+            .magic = LH_PROTOCOL_MAGIC,
+            .version = LH_PROTOCOL_VERSION,
+            .type = LH_PROTOCOL_MOVE,
+            .window_id = 9
+        }, -1) == 0 || errno != ETIMEDOUT || client.fd >= 0)
+        goto fail_timeout;
+    close(pair[1]);
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0)
+        return 1;
+    client.fd = pair[0];
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = 9;
+    {
+        unsigned char oversized[sizeof(message) + 8];
+        memset(oversized, 0, sizeof(oversized));
+        memcpy(oversized, &message, sizeof(message));
+        if (send(pair[1], oversized, sizeof(oversized), 0) !=
+            (ssize_t)sizeof(oversized))
+            goto fail_packet;
+    }
+    errno = 0;
+    if (receive_packet(client.fd, &message, monotonic_ms() + 1000) == 0 ||
+        errno != EPROTO)
+        goto fail_packet;
+    close(pair[0]);
+    close(pair[1]);
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0)
+        return 1;
+    if (pipe(pipefd) != 0)
+        goto fail_ancillary;
+    client.fd = pair[0];
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = 9;
+    {
+        struct iovec vector;
+        struct msghdr header;
+        union {
+            struct cmsghdr alignment;
+            unsigned char bytes[CMSG_SPACE(sizeof(int))];
+        } control;
+        struct cmsghdr *cmsg;
+        memset(&header, 0, sizeof(header));
+        memset(&control, 0, sizeof(control));
+        vector.iov_base = &message;
+        vector.iov_len = sizeof(message);
+        header.msg_iov = &vector;
+        header.msg_iovlen = 1;
+        header.msg_control = control.bytes;
+        header.msg_controllen = sizeof(control.bytes);
+        cmsg = CMSG_FIRSTHDR(&header);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cmsg), &pipefd[0], sizeof(int));
+        if (sendmsg(pair[1], &header, 0) != (ssize_t)sizeof(message))
+            goto fail_ancillary;
+    }
+    errno = 0;
+    if (receive_packet(client.fd, &message, monotonic_ms() + 1000) == 0 ||
+        errno != EPROTO)
+        goto fail_ancillary;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    close(pair[0]);
+    close(pair[1]);
+    return 0;
+
+fail_ancillary:
+    close(pipefd[0]);
+    close(pipefd[1]);
+    close(pair[0]);
+    close(pair[1]);
+    return 1;
+fail_packet:
+    close(pair[0]);
+    close(pair[1]);
+    return 1;
+fail_timeout:
+    if (client.fd >= 0)
+        close(client.fd);
+    close(pair[1]);
+    return 1;
+}
+
 int lh_client_connect(LhClient *client)
 {
     const char *runtime_dir;
