@@ -93,6 +93,10 @@ static int transact(LhClient *client, LhProtocolMessage *message,
             return -1;
         }
         if (message->type == LH_PROTOCOL_EVENT) {
+            if (message->window_id != client->window_id) {
+                errno = EPROTO;
+                return -1;
+            }
             if (queue_event(client, message) != 0)
                 return -1;
             continue;
@@ -299,7 +303,8 @@ int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
     if (received != (ssize_t)sizeof(message) ||
         message.magic != LH_PROTOCOL_MAGIC ||
         message.version != LH_PROTOCOL_VERSION ||
-        message.type != LH_PROTOCOL_EVENT) {
+        message.type != LH_PROTOCOL_EVENT ||
+        message.window_id != client->window_id) {
         errno = EPROTO;
         return -1;
     }
