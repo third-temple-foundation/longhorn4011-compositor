@@ -630,6 +630,9 @@ typedef struct DesktopInput {
     uint32_t bar_window;
     int32_t pointer_x;
     int32_t pointer_y;
+    uint32_t drag_id;
+    int32_t drag_offset_x;
+    int32_t drag_offset_y;
 } DesktopInput;
 
 static int desktop_input_event(const LhInputEvent *event, void *context)
@@ -661,13 +664,50 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         }
         (void)lh_compositor_cursor_move(input->compositor,
                                         input->pointer_x, input->pointer_y);
+        if (input->drag_id) {
+            int32_t x, y;
+            uint32_t width, height;
+            if (lh_compositor_window_get_geometry(input->compositor,
+                                                  input->drag_id,
+                                                  NULL, NULL,
+                                                  &width, &height) == 0) {
+                int64_t next_x = (int64_t)input->pointer_x -
+                                 input->drag_offset_x;
+                int64_t next_y = (int64_t)input->pointer_y -
+                                 input->drag_offset_y;
+                int64_t max_x = input->compositor->output.width - width;
+                int64_t max_y = input->compositor->output.height - height;
+                if (next_x < 0) next_x = 0;
+                if (next_y < 0) next_y = 0;
+                if (next_x > max_x) next_x = max_x;
+                if (next_y > max_y) next_y = max_y;
+                x = (int32_t)next_x;
+                y = (int32_t)next_y;
+                (void)lh_compositor_window_move(input->compositor,
+                                                input->drag_id, x, y);
+            }
+        }
     } else if (event->kind == LH_INPUT_POINTER_BUTTON &&
-               event->code == BTN_LEFT && event->value == 1) {
-        uint32_t id = lh_compositor_hit_test(input->compositor,
-                                             input->pointer_x,
-                                             input->pointer_y);
-        if (id)
-            (void)lh_compositor_focus(input->compositor, id);
+               event->code == BTN_LEFT) {
+        if (event->value == 1) {
+            uint32_t id = lh_compositor_hit_test(input->compositor,
+                                                 input->pointer_x,
+                                                 input->pointer_y);
+            if (id) {
+                (void)lh_compositor_focus(input->compositor, id);
+                if (id == input->primary_window) {
+                    int32_t x, y;
+                    if (lh_compositor_window_get_geometry(
+                            input->compositor, id, &x, &y, NULL, NULL) == 0) {
+                        input->drag_id = id;
+                        input->drag_offset_x = input->pointer_x - x;
+                        input->drag_offset_y = input->pointer_y - y;
+                    }
+                }
+            }
+        } else if (event->value == 0) {
+            input->drag_id = 0;
+        }
     }
     return 0;
 }
