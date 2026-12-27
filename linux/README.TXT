@@ -198,11 +198,12 @@ Run modeset tests only from a dedicated Linux VT after the display
 manager and graphical session release DRM master. Never run it from
 an existing Wayland/X11 desktop.
 
-The test saves selected CRTC state and routed connector IDs and tries
-to restore on normal exit, timeout, SIGINT or SIGTERM. SIGKILL, power
-loss, kernel/driver failure or session revocation can prevent restore.
-On restore failure it skips framebuffer removal and leaves fd cleanup
-to the kernel.
+The test saves selected CRTC state and routed connector IDs and restores
+them on normal exit, timeout, SIGINT or SIGTERM. A failed CRTC restore,
+framebuffer removal, dumb-buffer release, or VT mode restore produces a
+non-zero process exit. Objects that may still be active are left to DRM fd
+teardown rather than forcibly removed. SIGKILL, power loss, kernel/driver
+failure or session revocation can prevent restore.
 
 NOT IMPLEMENTED
 ---------------

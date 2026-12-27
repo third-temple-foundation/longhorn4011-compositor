@@ -622,75 +622,121 @@ int lh_drm_probe(const char *path)
     return 0;
 }
 
-static void display_cleanup(DrmDisplay *display)
+static int display_cleanup(DrmDisplay *display)
 {
     int restored = 1;
+    int cleanup_ok = 1;
+    int primary_fb_removed = display->fb_id == 0;
+    int back_fb_removed = display->back_fb_id == 0;
 
     if (display->fd < 0)
-        return;
+        return 0;
 
-    if (display->modeset_active && display->old_crtc) {
-        int rc = drmModeSetCrtc(display->fd,
-                                display->old_crtc->crtc_id,
-                                display->old_crtc->buffer_id,
-                                display->old_crtc->x,
-                                display->old_crtc->y,
-                                display->old_connectors,
-                                display->old_connector_count,
-                                display->old_crtc->mode_valid
-                                    ? &display->old_crtc->mode : NULL);
-        if (rc != 0) {
-            print_drm_error("restore previous CRTC", rc);
+    if (display->modeset_active) {
+        if (!display->old_crtc) {
+            fprintf(stderr, "CRTC_RESTORE=FAIL missing saved CRTC state\n");
             restored = 0;
+            cleanup_ok = 0;
         } else {
-            puts("CRTC_RESTORE=PASS");
+            int rc = drmModeSetCrtc(display->fd,
+                                    display->old_crtc->crtc_id,
+                                    display->old_crtc->buffer_id,
+                                    display->old_crtc->x,
+                                    display->old_crtc->y,
+                                    display->old_connectors,
+                                    display->old_connector_count,
+                                    display->old_crtc->mode_valid
+                                        ? &display->old_crtc->mode : NULL);
+            if (rc != 0) {
+                print_drm_error("restore previous CRTC", rc);
+                restored = 0;
+                cleanup_ok = 0;
+            } else {
+                puts("CRTC_RESTORE=PASS");
+                display->modeset_active = 0;
+            }
         }
     }
 
     /*
      * RMFB on an active scanout can disable the plane/CRTC. If restore failed,
-     * leave the objects to fd teardown instead of explicitly removing scanout.
+     * leave all framebuffer and dumb-buffer objects to fd teardown.
      */
     if (restored && display->fb_id != 0) {
-        if (drmModeRmFB(display->fd, display->fb_id) != 0)
-            perror("drmModeRmFB(primary)");
-        display->fb_id = 0;
+        int rc = drmModeRmFB(display->fd, display->fb_id);
+        if (rc != 0) {
+            print_drm_error("drmModeRmFB(primary)", rc);
+            cleanup_ok = 0;
+        } else {
+            display->fb_id = 0;
+            primary_fb_removed = 1;
+        }
     }
     if (restored && display->back_fb_id != 0) {
-        if (drmModeRmFB(display->fd, display->back_fb_id) != 0)
-            perror("drmModeRmFB(back)");
-        display->back_fb_id = 0;
+        int rc = drmModeRmFB(display->fd, display->back_fb_id);
+        if (rc != 0) {
+            print_drm_error("drmModeRmFB(back)", rc);
+            cleanup_ok = 0;
+        } else {
+            display->back_fb_id = 0;
+            back_fb_removed = 1;
+        }
     }
 
     if (display->map != MAP_FAILED && display->map != NULL) {
-        if (munmap(display->map, (size_t)display->size) != 0)
+        if (munmap(display->map, (size_t)display->size) != 0) {
             perror("munmap(primary)");
-        display->map = MAP_FAILED;
+            cleanup_ok = 0;
+        } else {
+            display->map = MAP_FAILED;
+        }
     }
     if (display->back_map != MAP_FAILED && display->back_map != NULL) {
-        if (munmap(display->back_map, (size_t)display->back_size) != 0)
+        if (munmap(display->back_map, (size_t)display->back_size) != 0) {
             perror("munmap(back)");
-        display->back_map = MAP_FAILED;
+            cleanup_ok = 0;
+        } else {
+            display->back_map = MAP_FAILED;
+        }
     }
 
-    if (restored && display->handle != 0) {
+    if (restored && primary_fb_removed && display->handle != 0) {
         int rc = drmModeDestroyDumbBuffer(display->fd, display->handle);
-        if (rc != 0)
+        if (rc != 0) {
             print_drm_error("destroy primary dumb buffer", rc);
-        display->handle = 0;
+            cleanup_ok = 0;
+        } else {
+            display->handle = 0;
+        }
     }
-    if (restored && display->back_handle != 0) {
+    if (restored && back_fb_removed && display->back_handle != 0) {
         int rc = drmModeDestroyDumbBuffer(display->fd, display->back_handle);
-        if (rc != 0)
+        if (rc != 0) {
             print_drm_error("destroy back dumb buffer", rc);
-        display->back_handle = 0;
+            cleanup_ok = 0;
+        } else {
+            display->back_handle = 0;
+        }
     }
 
     if (display->old_crtc)
         drmModeFreeCrtc(display->old_crtc);
     free(display->old_connectors);
-    close(display->fd);
+    display->old_crtc = NULL;
+    display->old_connectors = NULL;
+    if (close(display->fd) != 0) {
+        perror("close DRM device");
+        cleanup_ok = 0;
+    }
     display->fd = -1;
+
+    if (!restored)
+        puts("DRM_OBJECT_CLEANUP=DEFERRED_TO_FD_CLOSE");
+    else if (!cleanup_ok)
+        puts("DRM_OBJECT_CLEANUP=PARTIAL");
+    else
+        puts("DRM_OBJECT_CLEANUP=PASS");
+    return cleanup_ok ? 0 : -1;
 }
 
 int lh_drm_modeset_test(const char *path, unsigned int seconds)
@@ -872,7 +918,8 @@ int lh_drm_modeset_test(const char *path, unsigned int seconds)
     result = 0;
 
 done:
-    display_cleanup(&display);
+    if (display_cleanup(&display) != 0)
+        result = 1;
     if (term_installed)
         (void)sigaction(SIGTERM, &old_term, NULL);
     if (int_installed)
@@ -1866,11 +1913,16 @@ done:
         fprintf(stderr, "DISPLAY_RESTORE=DEFERRED_VT_INACTIVE\n");
         display.modeset_active = 0;
     }
-    display_cleanup(&display);
-    if (kd_changed && ioctl(tty_fd, KDSETMODE, old_kd_mode) != 0)
+    if (display_cleanup(&display) != 0)
+        result = 1;
+    if (kd_changed && ioctl(tty_fd, KDSETMODE, old_kd_mode) != 0) {
         perror("restore KD mode");
-    if (vt_ready && ioctl(tty_fd, VT_SETMODE, &old_vt_mode) != 0)
+        result = 1;
+    }
+    if (vt_ready && ioctl(tty_fd, VT_SETMODE, &old_vt_mode) != 0) {
         perror("restore VT mode");
+        result = 1;
+    }
     if (usr2_installed)
         (void)sigaction(SIGUSR2, &old_usr2, NULL);
     if (usr1_installed)
@@ -1887,8 +1939,10 @@ done:
         (void)sigaction(SIGTERM, &old_term, NULL);
     if (int_installed)
         (void)sigaction(SIGINT, &old_int, NULL);
-    if (tty_fd >= 0)
-        close(tty_fd);
+    if (tty_fd >= 0 && close(tty_fd) != 0) {
+        perror("close controlling VT");
+        result = 1;
+    }
     if (resources)
         drmModeFreeResources(resources);
     return result;
