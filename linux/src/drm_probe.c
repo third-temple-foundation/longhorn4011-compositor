@@ -675,8 +675,10 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                  input->drag_offset_x;
                 int64_t next_y = (int64_t)input->pointer_y -
                                  input->drag_offset_y;
-                int64_t max_x = input->compositor->output.width - width;
-                int64_t max_y = input->compositor->output.height - height;
+                int64_t max_x = input->compositor->output.width > width
+                    ? input->compositor->output.width - width : 0;
+                int64_t max_y = input->compositor->output.height > height
+                    ? input->compositor->output.height - height : 0;
                 if (next_x < 0) next_x = 0;
                 if (next_y < 0) next_y = 0;
                 if (next_x > max_x) next_x = max_x;
