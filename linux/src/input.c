@@ -84,7 +84,10 @@ int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit
   }
   if(left>=sizeof(struct input_event)){
    struct input_event raw;memcpy(&raw,p,sizeof(raw));p+=sizeof(raw);left-=sizeof(raw);
-   if(lh_input_decode(&d->decoder,&raw,emit,ctx)!=0)return -1;records++;continue;
+   if (lh_input_decode(&d->decoder, &raw, emit, ctx) != 0)
+    return -1;
+   records++;
+   continue;
   }
   memcpy(d->pending,p,left);d->pending_size=left;left=0;
  }
@@ -120,16 +123,71 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
 typedef struct TestState{unsigned int count;LhInputEvent last;}TestState;
 static int test_emit(const LhInputEvent *e,void *ctx){TestState *s=ctx;s->count++;s->last=*e;return 0;}
 int lh_input_self_test(void){
- LhInputDevice d;TestState s={0};struct input_event r;
- memset(&d,0,sizeof(d));d.fd=-1;lh_input_decoder_init(&d.decoder);memset(&r,0,sizeof(r));
- r.type=EV_KEY;r.code=KEY_A;r.value=1;r.time.tv_sec=2;r.time.tv_usec=30;
- if(lh_input_feed(&d,&r,sizeof(r)/2,test_emit,&s)!=0||d.pending_size!=sizeof(r)/2||s.count)return 1;
- if(lh_input_feed(&d,(const unsigned char *)&r+sizeof(r)/2,sizeof(r)-sizeof(r)/2,test_emit,&s)!=1||
-  d.pending_size||s.count!=1||s.last.kind!=LH_INPUT_KEY||s.last.code!=KEY_A||s.last.time_us!=2000030)return 1;
- r.type=EV_SYN;r.code=SYN_DROPPED;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1)return 1;
- r.type=EV_REL;r.code=REL_X;r.value=12;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=2)return 1;
- r.type=EV_SYN;r.code=SYN_REPORT;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||d.decoder.dropped)return 1;
- r.type=EV_REL;r.code=REL_X;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=3||s.last.kind!=LH_INPUT_POINTER_REL)return 1;
- r.type=EV_KEY;r.code=BTN_LEFT;r.value=1;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=4||s.last.kind!=LH_INPUT_POINTER_BUTTON)return 1;
+ LhInputDevice d;
+ TestState s = {0};
+ struct input_event r;
+ int pipefd[2];
+
+ memset(&d, 0, sizeof(d));
+ d.fd = -1;
+ lh_input_decoder_init(&d.decoder);
+ memset(&r, 0, sizeof(r));
+ r.type = EV_KEY;
+ r.code = KEY_A;
+ r.value = 1;
+ r.time.tv_sec = 2;
+ r.time.tv_usec = 30;
+
+ if (lh_input_feed(&d, &r, sizeof(r) / 2, test_emit, &s) != 0 ||
+     d.pending_size != sizeof(r) / 2 || s.count != 0)
+  return 1;
+ if (lh_input_feed(&d, (const unsigned char *)&r + sizeof(r) / 2,
+                   sizeof(r) - sizeof(r) / 2, test_emit, &s) != 1 ||
+     d.pending_size != 0 || s.count != 1 ||
+     s.last.kind != LH_INPUT_KEY || s.last.code != KEY_A ||
+     s.last.time_us != 2000030)
+  return 1;
+
+ r.type = EV_SYN;
+ r.code = SYN_DROPPED;
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1)
+  return 1;
+ r.type = EV_REL;
+ r.code = REL_X;
+ r.value = 12;
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 || s.count != 2)
+  return 1;
+ r.type = EV_SYN;
+ r.code = SYN_REPORT;
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
+     d.decoder.dropped)
+  return 1;
+ r.type = EV_REL;
+ r.code = REL_X;
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
+     s.count != 3 || s.last.kind != LH_INPUT_POINTER_REL)
+  return 1;
+ r.type = EV_KEY;
+ r.code = BTN_LEFT;
+ r.value = 1;
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
+     s.count != 4 || s.last.kind != LH_INPUT_POINTER_BUTTON)
+  return 1;
+
+ if (pipe(pipefd) != 0)
+  return 1;
+ d.fd = pipefd[0];
+ if (write(pipefd[1], &r, sizeof(r)) != (ssize_t)sizeof(r)) {
+  close(pipefd[0]);
+  close(pipefd[1]);
+  return 1;
+ }
+ close(pipefd[1]);
+ if (lh_input_poll(&d, 1, 100, test_emit, &s) != 1 ||
+     s.count != 5 || d.fd != -1)
+  return 1;
+
+ if (lh_input_poll(&d, 1, 0, test_emit, &s) != 0)
+  return 1;
  return 0;
 }
