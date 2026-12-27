@@ -248,16 +248,16 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
         errno = EFBIG;
         return -1;
     }
+    if (fcntl(memfd, F_GET_SEALS) < 0 ||
+        fcntl(memfd, F_ADD_SEALS,
+              F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
+        return -1;
     if (fstat(memfd, &st) != 0)
         return -1;
     if (st.st_size < 0 || (uint64_t)st.st_size < bytes) {
         errno = EINVAL;
         return -1;
     }
-    if (fcntl(memfd, F_GET_SEALS) < 0 ||
-        fcntl(memfd, F_ADD_SEALS,
-              F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
-        return -1;
     mapping = mmap(NULL, (size_t)bytes, PROT_READ, MAP_SHARED, memfd, 0);
     if (mapping == MAP_FAILED)
         return -1;
