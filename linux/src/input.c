@@ -1,152 +1,119 @@
 #include "lh_input.h"
-
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
-
-void lh_input_decoder_init(LhInputDecoder *decoder)
-{
-    if (decoder)
-        decoder->dropped = 0;
+#define BPL ((unsigned int)(sizeof(unsigned long)*CHAR_BIT))
+#define WORDS(n) (((n)+BPL)/BPL)
+static int bit(const unsigned long *p,unsigned int n){return (p[n/BPL]&(1UL<<(n%BPL)))!=0;}
+void lh_input_decoder_init(LhInputDecoder *d){if(d)d->dropped=0;}
+int lh_input_decode(LhInputDecoder *d,const struct input_event *r,LhInputEmit emit,void *ctx){
+ LhInputEvent e;
+ if(!d||!r||!emit)return -1;
+ if(r->type==EV_SYN&&r->code==SYN_DROPPED){d->dropped=1;return 0;}
+ if(d->dropped){if(r->type==EV_SYN&&r->code==SYN_REPORT)d->dropped=0;return 0;}
+ if(r->type==EV_SYN)return 0;
+ switch(r->type){case EV_KEY:e.kind=r->code>=BTN_MISC?LH_INPUT_POINTER_BUTTON:LH_INPUT_KEY;break;
+ case EV_REL:e.kind=LH_INPUT_POINTER_REL;break;case EV_ABS:e.kind=LH_INPUT_POINTER_ABS;break;default:return 0;}
+ e.code=r->code;e.value=r->value;e.time_us=(int64_t)r->time.tv_sec*INT64_C(1000000)+(int64_t)r->time.tv_usec;
+ return emit(&e,ctx);
 }
-
-int lh_input_decode(LhInputDecoder *decoder,
-                    const struct input_event *raw,
-                    LhInputEmit emit,
-                    void *context)
-{
-    LhInputEvent event;
-
-    if (!decoder || !raw || !emit)
-        return -1;
-
-    if (raw->type == EV_SYN && raw->code == SYN_DROPPED) {
-        decoder->dropped = 1;
-        return 0;
-    }
-    if (decoder->dropped) {
-        if (raw->type == EV_SYN && raw->code == SYN_REPORT)
-            decoder->dropped = 0;
-        return 0;
-    }
-    if (raw->type == EV_SYN)
-        return 0;
-
-    switch (raw->type) {
-    case EV_KEY:
-        event.kind = raw->code >= BTN_MISC
-            ? LH_INPUT_POINTER_BUTTON : LH_INPUT_KEY;
-        break;
-    case EV_REL:
-        event.kind = LH_INPUT_POINTER_REL;
-        break;
-    case EV_ABS:
-        event.kind = LH_INPUT_POINTER_ABS;
-        break;
-    default:
-        return 0;
-    }
-
-    event.code = raw->code;
-    event.value = raw->value;
-    event.time_us = (int64_t)raw->time.tv_sec * INT64_C(1000000)
-                  + (int64_t)raw->time.tv_usec;
-    return emit(&event, context);
+int lh_input_open_device(const char *path,char *name,size_t size){
+ int fd;unsigned long bits[WORDS(EV_MAX)];
+ if(!path||!*path){errno=EINVAL;return -1;}
+ fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);if(fd<0)return -1;
+ memset(bits,0,sizeof(bits));
+ if(ioctl(fd,EVIOCGBIT(0,sizeof(bits)),bits)<0){int saved=errno;close(fd);errno=saved;return -1;}
+ if(name&&size){if(ioctl(fd,EVIOCGNAME(size),name)<0)snprintf(name,size,"%s","unknown evdev device");name[size-1]='\0';}
+ return fd;
 }
-
-int lh_input_open_device(const char *path, char *name, size_t name_size)
-{
-    int fd;
-    unsigned long event_bits[(EV_MAX + sizeof(unsigned long) * 8) /
-                             (sizeof(unsigned long) * 8)];
-
-    if (!path || path[0] == '\0') {
-        errno = EINVAL;
-        return -1;
-    }
-
-    fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
-        return -1;
-
-    memset(event_bits, 0, sizeof(event_bits));
-    if (ioctl(fd, EVIOCGBIT(0, sizeof(event_bits)), event_bits) < 0) {
-        int saved = errno;
-        close(fd);
-        errno = saved;
-        return -1;
-    }
-
-    if (name && name_size > 0) {
-        if (ioctl(fd, EVIOCGNAME(name_size), name) < 0)
-            (void)snprintf(name, name_size, "%s", "unknown evdev device");
-        name[name_size - 1] = '\0';
-    }
-
-    return fd;
+static int open_classified(LhInputDevice *d,const char *path){
+ unsigned long ev[WORDS(EV_MAX)],key[WORDS(KEY_MAX)],rel[WORDS(REL_MAX)],abs[WORDS(ABS_MAX)];
+ int fd;memset(d,0,sizeof(*d));d->fd=-1;
+ fd=lh_input_open_device(path,d->name,sizeof(d->name));if(fd<0)return -1;
+ memset(ev,0,sizeof(ev));memset(key,0,sizeof(key));memset(rel,0,sizeof(rel));memset(abs,0,sizeof(abs));
+ if(ioctl(fd,EVIOCGBIT(0,sizeof(ev)),ev)<0)goto fail;
+ if(bit(ev,EV_KEY)&&ioctl(fd,EVIOCGBIT(EV_KEY,sizeof(key)),key)<0)goto fail;
+ if(bit(ev,EV_REL)&&ioctl(fd,EVIOCGBIT(EV_REL,sizeof(rel)),rel)<0)goto fail;
+ if(bit(ev,EV_ABS)&&ioctl(fd,EVIOCGBIT(EV_ABS,sizeof(abs)),abs)<0)goto fail;
+ d->keyboard=bit(ev,EV_KEY)&&bit(key,KEY_A)&&bit(key,KEY_Z)&&bit(key,KEY_ENTER);
+ d->pointer=bit(ev,EV_KEY)&&bit(key,BTN_LEFT)&&
+  ((bit(ev,EV_REL)&&bit(rel,REL_X)&&bit(rel,REL_Y))||(bit(ev,EV_ABS)&&bit(abs,ABS_X)&&bit(abs,ABS_Y)));
+ if(!d->keyboard&&!d->pointer){close(fd);errno=ENODEV;return -1;}
+ if(snprintf(d->path,sizeof(d->path),"%s",path)>=(int)sizeof(d->path)){close(fd);errno=ENAMETOOLONG;return -1;}
+ d->fd=fd;lh_input_decoder_init(&d->decoder);return 0;
+fail:{int saved=errno;close(fd);errno=saved;}return -1;
 }
-
-typedef struct LhInputTestState {
-    unsigned int count;
-    LhInputEvent last;
-} LhInputTestState;
-
-static int test_emit(const LhInputEvent *event, void *context)
-{
-    LhInputTestState *state = context;
-    state->count++;
-    state->last = *event;
-    return 0;
+int lh_input_discover(LhInputDevice *d,size_t cap){
+ DIR *dir;struct dirent *ent;size_t count=0;
+ if(!d||!cap){errno=EINVAL;return -1;}
+ for(size_t i=0;i<cap;i++){memset(&d[i],0,sizeof(d[i]));d[i].fd=-1;}
+ dir=opendir("/dev/input");if(!dir)return -1;
+ while((ent=readdir(dir))!=NULL&&count<cap){
+  char path[LH_INPUT_PATH_SIZE];const char *s;int valid=1;
+  if(strncmp(ent->d_name,"event",5)!=0)continue;s=ent->d_name+5;if(!*s)continue;
+  for(const char *p=s;*p;p++)if(*p<'0'||*p>'9'){valid=0;break;}
+  if(!valid||snprintf(path,sizeof(path),"/dev/input/%s",ent->d_name)>=(int)sizeof(path))continue;
+  if(open_classified(&d[count],path)==0)count++;
+ }
+ closedir(dir);return (int)count;
 }
-
-int lh_input_self_test(void)
-{
-    LhInputDecoder decoder;
-    LhInputTestState state = {0};
-    struct input_event raw;
-
-    lh_input_decoder_init(&decoder);
-    memset(&raw, 0, sizeof(raw));
-    raw.type = EV_KEY;
-    raw.code = KEY_A;
-    raw.value = 1;
-    raw.time.tv_sec = 2;
-    raw.time.tv_usec = 30;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0 ||
-        state.count != 1 || state.last.kind != LH_INPUT_KEY ||
-        state.last.code != KEY_A || state.last.time_us != 2000030)
-        return 1;
-
-    raw.type = EV_SYN;
-    raw.code = SYN_DROPPED;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0)
-        return 1;
-    raw.type = EV_REL;
-    raw.code = REL_X;
-    raw.value = 12;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0 ||
-        state.count != 1)
-        return 1;
-    raw.type = EV_SYN;
-    raw.code = SYN_REPORT;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0 ||
-        decoder.dropped != 0)
-        return 1;
-    raw.type = EV_REL;
-    raw.code = REL_X;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0 ||
-        state.count != 2 || state.last.kind != LH_INPUT_POINTER_REL)
-        return 1;
-
-    raw.type = EV_KEY;
-    raw.code = BTN_LEFT;
-    raw.value = 1;
-    if (lh_input_decode(&decoder, &raw, test_emit, &state) != 0 ||
-        state.count != 3 || state.last.kind != LH_INPUT_POINTER_BUTTON)
-        return 1;
-
-    return 0;
+void lh_input_devices_close(LhInputDevice *d,size_t count){if(!d)return;for(size_t i=0;i<count;i++)if(d[i].fd>=0){close(d[i].fd);d[i].fd=-1;}}
+int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit,void *ctx){
+ const unsigned char *p=data;size_t left=size;int records=0;
+ if(!d||(!data&&size)||!emit){errno=EINVAL;return -1;}
+ while(left){
+  if(d->pending_size){
+   size_t need=sizeof(struct input_event)-d->pending_size,take=left<need?left:need;
+   memcpy(d->pending+d->pending_size,p,take);d->pending_size+=take;p+=take;left-=take;
+   if(d->pending_size<sizeof(struct input_event))continue;
+   struct input_event raw;memcpy(&raw,d->pending,sizeof(raw));d->pending_size=0;
+   if(lh_input_decode(&d->decoder,&raw,emit,ctx)!=0)return -1;records++;continue;
+  }
+  if(left>=sizeof(struct input_event)){
+   struct input_event raw;memcpy(&raw,p,sizeof(raw));p+=sizeof(raw);left-=sizeof(raw);
+   if(lh_input_decode(&d->decoder,&raw,emit,ctx)!=0)return -1;records++;continue;
+  }
+  memcpy(d->pending,p,left);d->pending_size=left;left=0;
+ }
+ return records;
+}
+int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx){
+ struct pollfd fds[LH_INPUT_MAX_DEVICES];size_t map[LH_INPUT_MAX_DEVICES];nfds_t n=0;int ready,total=0;
+ if(!d||count>LH_INPUT_MAX_DEVICES||timeout< -1||!emit){errno=EINVAL;return -1;}
+ for(size_t i=0;i<count;i++)if(d[i].fd>=0){fds[n]=(struct pollfd){.fd=d[i].fd,.events=POLLIN};map[n++]=i;}
+ if(!n)return 0;do{ready=poll(fds,n,timeout);}while(ready<0&&errno==EINTR);if(ready<=0)return ready;
+ for(nfds_t i=0;i<n;i++){
+  LhInputDevice *dev=&d[map[i]];
+  if(fds[i].revents&POLLIN)for(;;){
+   unsigned char buf[4096];ssize_t got=read(dev->fd,buf,sizeof(buf));
+   if(got>0){int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);if(rc<0)return -1;total+=rc;continue;}
+   if(got==0){close(dev->fd);dev->fd=-1;break;}
+   if(errno==EINTR)continue;if(errno==EAGAIN||errno==EWOULDBLOCK)break;
+   close(dev->fd);dev->fd=-1;break;
+  }
+  if(dev->fd>=0&&(fds[i].revents&(POLLERR|POLLHUP|POLLNVAL))){close(dev->fd);dev->fd=-1;dev->pending_size=0;}
+ }
+ return total;
+}
+typedef struct TestState{unsigned int count;LhInputEvent last;}TestState;
+static int test_emit(const LhInputEvent *e,void *ctx){TestState *s=ctx;s->count++;s->last=*e;return 0;}
+int lh_input_self_test(void){
+ LhInputDevice d;TestState s={0};struct input_event r;
+ memset(&d,0,sizeof(d));d.fd=-1;lh_input_decoder_init(&d.decoder);memset(&r,0,sizeof(r));
+ r.type=EV_KEY;r.code=KEY_A;r.value=1;r.time.tv_sec=2;r.time.tv_usec=30;
+ if(lh_input_feed(&d,&r,sizeof(r)/2,test_emit,&s)!=0||d.pending_size!=sizeof(r)/2||s.count)return 1;
+ if(lh_input_feed(&d,(const unsigned char *)&r+sizeof(r)/2,sizeof(r)-sizeof(r)/2,test_emit,&s)!=1||
+  d.pending_size||s.count!=1||s.last.kind!=LH_INPUT_KEY||s.last.code!=KEY_A||s.last.time_us!=2000030)return 1;
+ r.type=EV_SYN;r.code=SYN_DROPPED;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1)return 1;
+ r.type=EV_REL;r.code=REL_X;r.value=12;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=2)return 1;
+ r.type=EV_SYN;r.code=SYN_REPORT;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||d.decoder.dropped)return 1;
+ r.type=EV_REL;r.code=REL_X;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=3||s.last.kind!=LH_INPUT_POINTER_REL)return 1;
+ r.type=EV_KEY;r.code=BTN_LEFT;r.value=1;if(lh_input_feed(&d,&r,sizeof(r),test_emit,&s)!=1||s.count!=4||s.last.kind!=LH_INPUT_POINTER_BUTTON)return 1;
+ return 0;
 }
