@@ -385,31 +385,51 @@ static void blur_backdrop_region(LhCompositor *c,
 
     for (y = copy_top; y < copy_bottom; ++y) {
         int64_t x;
+        int64_t x0 = left - (int64_t)radius;
+        int64_t x1 = left + (int64_t)radius;
         const uint32_t *source = c->blur_scratch +
             (size_t)y * c->output.stride;
         uint32_t *target = c->output.pixels +
             (size_t)y * c->output.stride;
+        uint64_t red = 0, green = 0, blue = 0;
+        int64_t sx;
+
+        if (x0 < 0) x0 = 0;
+        if (x1 >= c->output.width)
+            x1 = (int64_t)c->output.width - 1;
+        for (sx = x0; sx <= x1; ++sx) {
+            uint32_t pixel = source[sx];
+            red += (pixel >> 16) & 0xffu;
+            green += (pixel >> 8) & 0xffu;
+            blue += pixel & 0xffu;
+        }
 
         for (x = left; x < right; ++x) {
-            int64_t x0 = x - (int64_t)radius;
-            int64_t x1 = x + (int64_t)radius;
-            uint64_t red = 0, green = 0, blue = 0;
-            uint32_t samples;
-            int64_t sx;
+            uint32_t samples = (uint32_t)(x1 - x0 + 1);
 
-            if (x0 < 0) x0 = 0;
-            if (x1 >= c->output.width)
-                x1 = (int64_t)c->output.width - 1;
-            samples = (uint32_t)(x1 - x0 + 1);
-            for (sx = x0; sx <= x1; ++sx) {
-                uint32_t pixel = source[sx];
-                red += (pixel >> 16) & 0xffu;
-                green += (pixel >> 8) & 0xffu;
-                blue += pixel & 0xffu;
-            }
             target[x] = ((uint32_t)(red / samples) << 16) |
                        ((uint32_t)(green / samples) << 8) |
                        (uint32_t)(blue / samples);
+            if (x + 1 < right) {
+                int64_t next_x0 = x + 1 - (int64_t)radius;
+                int64_t next_x1 = x + 1 + (int64_t)radius;
+
+                if (next_x0 < 0) next_x0 = 0;
+                if (next_x1 >= c->output.width)
+                    next_x1 = (int64_t)c->output.width - 1;
+                while (x0 < next_x0) {
+                    uint32_t pixel = source[x0++];
+                    red -= (pixel >> 16) & 0xffu;
+                    green -= (pixel >> 8) & 0xffu;
+                    blue -= pixel & 0xffu;
+                }
+                while (x1 < next_x1) {
+                    uint32_t pixel = source[++x1];
+                    red += (pixel >> 16) & 0xffu;
+                    green += (pixel >> 8) & 0xffu;
+                    blue += pixel & 0xffu;
+                }
+            }
         }
     }
 
@@ -422,6 +442,9 @@ static void blur_backdrop_region(LhCompositor *c,
          * blurred rows into subsequent rows.
          */
         for (x = left; x < right; ++x) {
+            int64_t y0 = top - (int64_t)radius;
+            int64_t y1 = top + (int64_t)radius;
+            uint64_t red = 0, green = 0, blue = 0;
             size_t row;
 
             for (row = 0; row < line_count; ++row) {
@@ -429,29 +452,48 @@ static void blur_backdrop_region(LhCompositor *c,
                                 c->output.stride + (size_t)x;
                 c->blur_line[row] = c->output.pixels[offset];
             }
+            if (y0 < copy_top) y0 = copy_top;
+            if (y1 >= copy_bottom) y1 = copy_bottom - 1;
+            for (row = (size_t)(y0 - copy_top);
+                 row <= (size_t)(y1 - copy_top); ++row) {
+                uint32_t pixel = c->blur_line[row];
+                red += (pixel >> 16) & 0xffu;
+                green += (pixel >> 8) & 0xffu;
+                blue += pixel & 0xffu;
+            }
 
             for (y = top; y < bottom; ++y) {
-                int64_t y0 = y - (int64_t)radius;
-                int64_t y1 = y + (int64_t)radius;
-                uint64_t red = 0, green = 0, blue = 0;
-                uint32_t samples;
-                int64_t sy;
+                uint32_t samples = (uint32_t)(y1 - y0 + 1);
 
-                if (y0 < copy_top) y0 = copy_top;
-                if (y1 >= copy_bottom) y1 = copy_bottom - 1;
-                samples = (uint32_t)(y1 - y0 + 1);
-                for (sy = y0; sy <= y1; ++sy) {
-                    uint32_t pixel =
-                        c->blur_line[(size_t)(sy - copy_top)];
-                    red += (pixel >> 16) & 0xffu;
-                    green += (pixel >> 8) & 0xffu;
-                    blue += pixel & 0xffu;
-                }
                 c->output.pixels[(size_t)y * c->output.stride +
                                  (size_t)x] =
                     ((uint32_t)(red / samples) << 16) |
                     ((uint32_t)(green / samples) << 8) |
                     (uint32_t)(blue / samples);
+
+                if (y + 1 < bottom) {
+                    int64_t next_y0 = y + 1 - (int64_t)radius;
+                    int64_t next_y1 = y + 1 + (int64_t)radius;
+
+                    if (next_y0 < copy_top) next_y0 = copy_top;
+                    if (next_y1 >= copy_bottom)
+                        next_y1 = copy_bottom - 1;
+                    while (y0 < next_y0) {
+                        uint32_t pixel =
+                            c->blur_line[(size_t)(y0 - copy_top)];
+                        red -= (pixel >> 16) & 0xffu;
+                        green -= (pixel >> 8) & 0xffu;
+                        blue -= pixel & 0xffu;
+                        ++y0;
+                    }
+                    while (y1 < next_y1) {
+                        uint32_t pixel =
+                            c->blur_line[(size_t)(++y1 - copy_top)];
+                        red += (pixel >> 16) & 0xffu;
+                        green += (pixel >> 8) & 0xffu;
+                        blue += pixel & 0xffu;
+                    }
+                }
             }
         }
     }
