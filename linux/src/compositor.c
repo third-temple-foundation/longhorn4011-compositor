@@ -418,13 +418,16 @@ int lh_compositor_self_test(void)
     LhSurface *surface;
     uint32_t back_id, front_id;
     int result = 1;
+    int stage = 0;
 
+    stage = 1;
     if (lh_compositor_init(&c, 8, 6, UINT32_C(0x00101010)) != 0)
         return 1;
     if (lh_compositor_compose(&c) != 1 ||
         c.output.pixels[0] != UINT32_C(0x00101010))
         goto done;
 
+    stage = 2;
     if (lh_compositor_window_create(&c, 1, 1, 4, 4, &back_id) != 0)
         goto done;
     surface = lh_compositor_window_surface(&c, back_id);
@@ -437,6 +440,7 @@ int lh_compositor_self_test(void)
         c.output.pixels[0] != UINT32_C(0x00101010))
         goto done;
 
+    stage = 3;
     if (lh_compositor_window_create(&c, 2, 2, 2, 2, &front_id) != 0)
         goto done;
     surface = lh_compositor_window_surface(&c, front_id);
@@ -448,6 +452,7 @@ int lh_compositor_self_test(void)
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x000000bb))
         goto done;
 
+    stage = 4;
     if (lh_compositor_hit_test(&c, 2, 2) != front_id ||
         lh_compositor_focus(&c, back_id) != 0 ||
         lh_compositor_hit_test(&c, 2, 2) != back_id ||
@@ -456,6 +461,7 @@ int lh_compositor_self_test(void)
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x00aa0000))
         goto done;
 
+    stage = 5;
     if (lh_compositor_cursor_move(&c, 1, 1) != 0 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[1 * 8 + 1] != UINT32_C(0x00000000) ||
@@ -467,18 +473,21 @@ int lh_compositor_self_test(void)
         lh_compositor_compose(&c) < 1)
         goto done;
 
+    stage = 6;
     if (lh_compositor_window_move(&c, front_id, 6, 4) != 0 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[2 * 8 + 2] != UINT32_C(0x00aa0000) ||
         c.output.pixels[4 * 8 + 6] != UINT32_C(0x000000bb))
         goto done;
 
+    stage = 7;
     if (lh_compositor_window_destroy(&c, back_id) != 0 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[1 * 8 + 1] != UINT32_C(0x00101010) ||
         c.output.pixels[4 * 8 + 6] != UINT32_C(0x000000bb))
         goto done;
 
+    stage = 8;
     if (lh_compositor_window_set_visible(&c, front_id, 0) != 0 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[4 * 8 + 6] != UINT32_C(0x00101010) ||
@@ -489,6 +498,8 @@ int lh_compositor_self_test(void)
 
     result = 0;
 done:
+    if (result)
+        fprintf(stderr, "COMPOSITOR_TEST_STAGE=%d\\n", stage);
     lh_compositor_destroy(&c);
     return result;
 }
