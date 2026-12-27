@@ -101,8 +101,9 @@ shared pixels until the PRESENT reply arrives.
 Run the sample client from another terminal on the same user session:
     ./build/lh-demo
 
-The client protocol currently has no keyboard/pointer event delivery,
-clipboard, text input, decorations, or application lifecycle manager.
+The server sends focus transitions and normalized key/pointer events to
+the focused client. Clipboard, text input, decorations, and a full
+application lifecycle manager are not implemented.
 
 NATIVE COMPOSITOR SESSION
 ------------------------
@@ -144,16 +145,16 @@ to the kernel.
 NOT IMPLEMENTED
 ---------------
 - absolute pointer calibration and reconnect key-state baseline
-- input delivery to clients, clipboard, text input and lifecycle manager
+- clipboard, text input, close requests and application lifecycle manager
 - atomic KMS, page flipping, vblank scheduling, multi-output layout
 - alpha blending and GPU acceleration
 - Plex decorations, taskbar, Start menu, sidebar and wallpaper
 
 NEXT
 ----
-1. Add input delivery and focus events to local clients.
+1. Add window close requests and complete client lifecycle handling.
 2. Add alpha surfaces and page-flipped scanout with vblank handling.
-3. Add client lifecycle, clipboard and text input.
+3. Add clipboard and text input.
 4. Add multiple outputs and display layout.
 5. Build Plex chrome, taskbar, Start menu, sidebar and wallpaper.
 
