@@ -322,6 +322,64 @@ int lh_drm_self_test(void)
     return 0;
 }
 
+int lh_drm_scanout_copy_self_test(void)
+{
+    enum { WIDTH = 4, HEIGHT = 3, SOURCE_STRIDE = 5,
+           DEST_PITCH_PIXELS = 7 };
+    const uint32_t guard = UINT32_C(0xA5A5A5A5);
+    LhCompositor compositor;
+    DrmDisplay display;
+    uint32_t source[HEIGHT * SOURCE_STRIDE];
+    uint32_t destination[HEIGHT * DEST_PITCH_PIXELS];
+    LhRect damage = {1, 1, 2, 1};
+    uint32_t y, x;
+    int result = 1;
+
+    memset(&compositor, 0, sizeof(compositor));
+    memset(&display, 0, sizeof(display));
+    for (y = 0; y < HEIGHT * SOURCE_STRIDE; ++y)
+        source[y] = UINT32_C(0x00100000) + y;
+    for (y = 0; y < HEIGHT * DEST_PITCH_PIXELS; ++y)
+        destination[y] = guard;
+
+    compositor.output.width = WIDTH;
+    compositor.output.height = HEIGHT;
+    compositor.output.stride = SOURCE_STRIDE;
+    compositor.output.pixels = source;
+    display.map = destination;
+    display.pitch = DEST_PITCH_PIXELS * sizeof(uint32_t);
+    display.size = sizeof(destination);
+
+    if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) != 0)
+        goto done;
+    for (y = 0; y < HEIGHT; ++y) {
+        for (x = 0; x < DEST_PITCH_PIXELS; ++x) {
+            uint32_t expected = guard;
+            if (y == 1 && (x == 1 || x == 2))
+                expected = source[SOURCE_STRIDE + x];
+            if (destination[y * DEST_PITCH_PIXELS + x] != expected)
+                goto done;
+        }
+    }
+
+    display.size -= sizeof(uint32_t);
+    errno = 0;
+    if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) == 0 ||
+        errno != ERANGE)
+        goto done;
+
+    damage = (LhRect){-1, 0, 1, 1};
+    display.size = sizeof(destination);
+    errno = 0;
+    if (copy_compositor_to_scanout(&compositor, &display, &damage, 1) == 0 ||
+        errno != ERANGE)
+        goto done;
+
+    result = 0;
+done:
+    return result;
+}
+
 int lh_drm_probe(const char *path)
 {
     int fd;
