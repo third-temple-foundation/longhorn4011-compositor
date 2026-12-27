@@ -255,7 +255,7 @@ int lh_shell_self_test(void)
         x != 0 || y != 0 || width != 640 || height != 32)
         goto done;
     if (lh_compositor_hit_test(&compositor, 2, 2) != shell.topbar_window ||
-        lh_compositor_hit_test(&compositor, 630, 100) !=
+        lh_compositor_hit_test(&compositor, 620, 100) !=
             shell.sidebar_window ||
         lh_compositor_hit_test(&compositor, 320, 240) != shell.main_window ||
         lh_compositor_hit_test(&compositor, 320, 470) !=
