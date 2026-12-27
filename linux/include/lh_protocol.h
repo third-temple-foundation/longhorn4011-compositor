@@ -85,6 +85,7 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
                                   const LhInputEvent *event,
                                   int32_t pointer_x, int32_t pointer_y);
 int lh_protocol_self_test(void);
+int lh_protocol_queue_self_test(void);
 void lh_protocol_server_close(LhProtocolServer *server,
                               LhCompositor *compositor);
 
