@@ -228,13 +228,15 @@ int lh_input_self_test(void){
                    sizeof(r) - sizeof(r) / 2, test_emit, &s) != 1 ||
      d.pending_size != 0 || s.count != 1 ||
      s.last.kind != LH_INPUT_KEY || s.last.code != KEY_A ||
-     s.last.time_us != 2000030)
+     s.last.time_us != 2000030 ||
+     !key_state_get(&d.decoder, KEY_A))
   return 1;
 
  r.type = EV_SYN;
  r.code = SYN_DROPPED;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     s.count != 2 || s.last.kind != LH_INPUT_SYN_DROPPED)
+     s.count != 2 || s.last.kind != LH_INPUT_SYN_DROPPED ||
+     !d.decoder.sync_needed)
   return 1;
  r.type = EV_REL;
  r.code = REL_X;
@@ -244,7 +246,7 @@ int lh_input_self_test(void){
  r.type = EV_SYN;
  r.code = SYN_REPORT;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     d.decoder.dropped)
+     d.decoder.dropped || !d.decoder.sync_needed)
   return 1;
  r.type = EV_REL;
  r.code = REL_X;
