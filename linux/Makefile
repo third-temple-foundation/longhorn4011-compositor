@@ -11,7 +11,7 @@ endif
 BUILD := build
 TARGET := $(BUILD)/lh-linux
 DEMO := $(BUILD)/lh-demo
-SOURCES := src/main.c src/drm_probe.c src/input.c src/surface.c src/compositor.c src/protocol.c src/client.c src/protocol_test.c
+SOURCES := src/main.c src/drm_probe.c src/input.c src/surface.c src/compositor.c src/protocol.c src/client.c src/protocol_test.c src/shell.c
 OBJECTS := $(SOURCES:src/%.c=$(BUILD)/%.o)
 HEADERS := $(wildcard include/*.h)
 
