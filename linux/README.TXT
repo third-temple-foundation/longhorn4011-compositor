@@ -82,7 +82,7 @@ NATIVE COMPOSITOR SESSION
     ./build/lh-linux --run /dev/dri/cardN
 
 This takes over one connected DRM output and runs the native software
-scene. ESC exits, TAB switches focus, and left click raises a window.
+scene. ESC exits, TAB switches focus, left click focuses a window, and\nleft-drag moves the main window.
 A software pointer is drawn over the scene. Run only on the active
 dedicated Linux VT after the display manager releases DRM master.
 
