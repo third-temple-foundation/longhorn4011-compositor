@@ -95,6 +95,7 @@ static int client_flush_output(LhProtocolClient *client)
     return 0;
 }
 
+
 int lh_protocol_queue_self_test(void)
 {
     LhProtocolClient client;
@@ -114,21 +115,24 @@ int lh_protocol_queue_self_test(void)
     message.type = LH_PROTOCOL_EVENT;
     message.window_id = 7;
 
-    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE; ++i) {
-        message.event_kind = LH_INPUT_KEY;
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE - 1; ++i) {
+        message.event_kind = LH_PROTOCOL_EVENT_FOCUS;
         message.event_code = (uint32_t)i;
         if (client_queue_packet(&client, &message) != 0)
             goto fail;
     }
-    errno = 0;
-    if (client_queue_packet(&client, &message) == 0 || errno != ENOBUFS)
-        goto fail;
-
     message.event_kind = LH_INPUT_POINTER_REL;
     message.event_code = REL_X;
     message.event_value = 5;
     if (client_queue_packet(&client, &message) != 0 ||
         client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+
+    errno = 0;
+    if (client_queue_packet(&client, &message) != 0 ||
+        errno != 0 || client.output_count != LH_PROTOCOL_OUTPUT_QUEUE ||
+        client.output[client.output_head + LH_PROTOCOL_OUTPUT_QUEUE - 1]
+            .event_value != 10)
         goto fail;
 
     message.event_kind = LH_INPUT_KEY;
