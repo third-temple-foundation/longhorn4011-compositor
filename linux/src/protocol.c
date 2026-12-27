@@ -1,0 +1,447 @@
+#include "lh_protocol.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static void client_init(LhProtocolClient *client)
+{
+    memset(client, 0, sizeof(*client));
+    client->fd = -1;
+    client->memfd = -1;
+}
+
+static void client_release(LhProtocolClient *client,
+                           LhCompositor *compositor, int close_socket)
+{
+    if (client->window_id && compositor)
+        (void)lh_compositor_window_destroy(compositor, client->window_id);
+    if (client->pixels && client->map_size)
+        (void)munmap((void *)client->pixels, client->map_size);
+    if (client->memfd >= 0)
+        close(client->memfd);
+    if (close_socket && client->fd >= 0)
+        close(client->fd);
+    client_init(client);
+}
+
+void lh_protocol_server_init(LhProtocolServer *server)
+{
+    size_t i;
+
+    if (!server)
+        return;
+    memset(server, 0, sizeof(*server));
+    server->fd = -1;
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i)
+        client_init(&server->clients[i]);
+}
+
+static int send_reply(int fd, const LhProtocolMessage *request,
+                      int status, uint32_t window_id)
+{
+    LhProtocolMessage reply = *request;
+    ssize_t sent;
+
+    reply.status = status;
+    reply.window_id = window_id;
+    sent = send(fd, &reply, sizeof(reply), MSG_NOSIGNAL);
+    return sent == (ssize_t)sizeof(reply) ? 0 : -1;
+}
+
+int lh_protocol_server_open(LhProtocolServer *server)
+{
+    const char *runtime_dir;
+    struct stat st;
+    struct sockaddr_un address;
+    int fd;
+    int length;
+
+    if (!server) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (server->fd >= 0) {
+        errno = EALREADY;
+        return -1;
+    }
+    runtime_dir = getenv("XDG_RUNTIME_DIR");
+    if (!runtime_dir || !*runtime_dir) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (lstat(runtime_dir, &st) != 0)
+        return -1;
+    if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 0077) != 0) {
+        errno = EACCES;
+        return -1;
+    }
+
+    length = snprintf(server->path, sizeof(server->path),
+                      "%s/longhorn4011.sock", runtime_dir);
+    if (length < 0 || (size_t)length >= sizeof(server->path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    if (snprintf(address.sun_path, sizeof(address.sun_path), "%s",
+                 server->path) >= (int)sizeof(address.sun_path)) {
+        close(fd);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    if (chmod(server->path, 0600) != 0 || listen(fd, LH_PROTOCOL_MAX_CLIENTS) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(server->path);
+        errno = saved;
+        return -1;
+    }
+    server->fd = fd;
+    return 0;
+}
+
+static int accept_clients(LhProtocolServer *server)
+{
+    for (;;) {
+        struct ucred credentials;
+        socklen_t credentials_size = sizeof(credentials);
+        LhProtocolClient *slot = NULL;
+        int fd = accept4(server->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        size_t i;
+
+        if (fd < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                return 0;
+            return -1;
+        }
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED,
+                       &credentials, &credentials_size) != 0 ||
+            credentials.uid != geteuid()) {
+            close(fd);
+            continue;
+        }
+        for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
+            if (server->clients[i].fd < 0) {
+                slot = &server->clients[i];
+                break;
+            }
+        }
+        if (!slot) {
+            close(fd);
+            continue;
+        }
+        client_init(slot);
+        slot->fd = fd;
+        slot->uid = credentials.uid;
+    }
+}
+
+static int receive_message(int fd, LhProtocolMessage *message,
+                           int *received_fd)
+{
+    struct iovec vector;
+    struct msghdr header;
+    union {
+        struct cmsghdr alignment;
+        unsigned char bytes[CMSG_SPACE(sizeof(int) * 4)];
+    } control;
+    struct cmsghdr *cmsg;
+    ssize_t received;
+    unsigned int fd_count = 0;
+
+    memset(&header, 0, sizeof(header));
+    memset(&control, 0, sizeof(control));
+    vector.iov_base = message;
+    vector.iov_len = sizeof(*message);
+    header.msg_iov = &vector;
+    header.msg_iovlen = 1;
+    header.msg_control = control.bytes;
+    header.msg_controllen = sizeof(control.bytes);
+    received = recvmsg(fd, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+    if (received <= 0)
+        return (int)received;
+    if (received != (ssize_t)sizeof(*message) ||
+        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
+        errno = EMSGSIZE;
+        return -2;
+    }
+
+    *received_fd = -1;
+    for (cmsg = CMSG_FIRSTHDR(&header); cmsg;
+         cmsg = CMSG_NXTHDR(&header, cmsg)) {
+        size_t count, i;
+        int *fds;
+
+        if (cmsg->cmsg_level != SOL_SOCKET ||
+            cmsg->cmsg_type != SCM_RIGHTS ||
+            cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
+            continue;
+        count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        fds = (int *)CMSG_DATA(cmsg);
+        for (i = 0; i < count; ++i) {
+            if (fd_count++ == 0)
+                *received_fd = fds[i];
+            else
+                close(fds[i]);
+        }
+    }
+    return (int)received;
+}
+
+static int validate_message(const LhProtocolMessage *message)
+{
+    return message->magic == LH_PROTOCOL_MAGIC &&
+           message->version == LH_PROTOCOL_VERSION &&
+           message->status == 0;
+}
+
+static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
+                         const LhProtocolMessage *message, int memfd)
+{
+    struct stat st;
+    uint64_t bytes;
+    void *mapping;
+    LhSurface *surface;
+    uint32_t id;
+    uint32_t y;
+
+    if (client->window_id || memfd < 0 ||
+        !message->width || !message->height ||
+        message->width > compositor->output.width ||
+        message->height > compositor->output.height) {
+        errno = EINVAL;
+        return -1;
+    }
+    bytes = (uint64_t)message->width * message->height * sizeof(uint32_t);
+    if (bytes > LH_PROTOCOL_MAX_SURFACE_BYTES || bytes > SIZE_MAX ||
+        fstat(memfd, &st) != 0 || st.st_size < 0 ||
+        (uint64_t)st.st_size < bytes) {
+        errno = EINVAL;
+        return -1;
+    }
+    mapping = mmap(NULL, (size_t)bytes, PROT_READ, MAP_SHARED, memfd, 0);
+    if (mapping == MAP_FAILED)
+        return -1;
+    if (lh_compositor_window_create(compositor, message->x, message->y,
+                                    message->width, message->height,
+                                    &id) != 0) {
+        munmap(mapping, (size_t)bytes);
+        return -1;
+    }
+    client->memfd = memfd;
+    client->pixels = mapping;
+    client->map_size = (size_t)bytes;
+    client->width = message->width;
+    client->height = message->height;
+    client->window_id = id;
+
+    surface = lh_compositor_window_surface(compositor, id);
+    if (!surface) {
+        client_release(client, compositor, 0);
+        errno = EFAULT;
+        return -1;
+    }
+    for (y = 0; y < client->height; ++y) {
+        memcpy(surface->pixels + (size_t)y * surface->stride,
+               client->pixels + (size_t)y * client->width,
+               (size_t)client->width * sizeof(uint32_t));
+    }
+    if (lh_compositor_window_damage(compositor, id,
+                                    (LhRect){0, 0, client->width,
+                                             client->height}) != 0) {
+        client_release(client, compositor, 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int handle_present(LhProtocolClient *client, LhCompositor *compositor,
+                          const LhProtocolMessage *message)
+{
+    LhSurface *surface;
+    int64_t right = (int64_t)message->damage.x + message->damage.width;
+    int64_t bottom = (int64_t)message->damage.y + message->damage.height;
+    uint32_t y;
+
+    if (!client->window_id || message->window_id != client->window_id ||
+        message->damage.x < 0 || message->damage.y < 0 ||
+        right > client->width || bottom > client->height) {
+        errno = EINVAL;
+        return -1;
+    }
+    surface = lh_compositor_window_surface(compositor, client->window_id);
+    if (!surface) {
+        errno = EFAULT;
+        return -1;
+    }
+    for (y = (uint32_t)message->damage.y;
+         y < (uint32_t)bottom; ++y) {
+        memcpy(surface->pixels + (size_t)y * surface->stride +
+                   (uint32_t)message->damage.x,
+               client->pixels + (size_t)y * client->width +
+                   (uint32_t)message->damage.x,
+               (size_t)message->damage.width * sizeof(uint32_t));
+    }
+    return lh_compositor_window_damage(compositor, client->window_id,
+                                       message->damage);
+}
+
+static int handle_client_message(LhProtocolClient *client,
+                                 LhCompositor *compositor)
+{
+    LhProtocolMessage message;
+    int received_fd = -1;
+    int rc = receive_message(client->fd, &message, &received_fd);
+    int status = 0;
+
+    if (rc == 0)
+        return 1;
+    if (rc == -1) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+            return 0;
+        return 1;
+    }
+    if (rc < 0 || !validate_message(&message)) {
+        if (received_fd >= 0)
+            close(received_fd);
+        return 1;
+    }
+
+    if (message.type == LH_PROTOCOL_CREATE) {
+        if (received_fd < 0 || message.window_id != 0) {
+            status = -EINVAL;
+        } else if (handle_create(client, compositor, &message,
+                                 received_fd) != 0) {
+            status = -errno;
+            close(received_fd);
+        } else {
+            received_fd = -1;
+        }
+    } else {
+        if (received_fd >= 0) {
+            close(received_fd);
+            status = -EINVAL;
+        } else if (message.type == LH_PROTOCOL_PRESENT) {
+            if (handle_present(client, compositor, &message) != 0)
+                status = -errno;
+        } else if (message.type == LH_PROTOCOL_MOVE) {
+            if (!client->window_id ||
+                message.window_id != client->window_id ||
+                lh_compositor_window_move(compositor, client->window_id,
+                                          message.x, message.y) != 0)
+                status = -EINVAL;
+        } else if (message.type == LH_PROTOCOL_DESTROY) {
+            if (!client->window_id ||
+                message.window_id != client->window_id) {
+                status = -EINVAL;
+            } else {
+                if (client->window_id)
+                    (void)lh_compositor_window_destroy(compositor,
+                                                       client->window_id);
+                client->window_id = 0;
+                if (client->pixels && client->map_size)
+                    (void)munmap((void *)client->pixels, client->map_size);
+                if (client->memfd >= 0)
+                    close(client->memfd);
+                client->pixels = NULL;
+                client->memfd = -1;
+                client->map_size = 0;
+                client->width = 0;
+                client->height = 0;
+            }
+        } else {
+            status = -EINVAL;
+        }
+    }
+
+    if (send_reply(client->fd, &message, status, client->window_id) != 0)
+        return 1;
+    return 0;
+}
+
+int lh_protocol_server_dispatch(LhProtocolServer *server,
+                                LhCompositor *compositor)
+{
+    struct pollfd fds[1 + LH_PROTOCOL_MAX_CLIENTS];
+    size_t map[LH_PROTOCOL_MAX_CLIENTS];
+    nfds_t count = 0;
+    nfds_t i;
+    int ready;
+
+    if (!server || !compositor || server->fd < 0)
+        return 0;
+    fds[count++] = (struct pollfd){.fd = server->fd, .events = POLLIN};
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
+        if (server->clients[i].fd >= 0) {
+            fds[count] = (struct pollfd){
+                .fd = server->clients[i].fd,
+                .events = POLLIN
+            };
+            map[count - 1] = i;
+            ++count;
+        }
+    }
+    do {
+        ready = poll(fds, count, 0);
+    } while (ready < 0 && errno == EINTR);
+    if (ready <= 0)
+        return ready;
+
+    if (fds[0].revents & POLLIN) {
+        if (accept_clients(server) != 0)
+            return -1;
+    }
+    for (i = 1; i < count; ++i) {
+        LhProtocolClient *client = &server->clients[map[i - 1]];
+        int close_client = 0;
+
+        if (client->fd < 0)
+            continue;
+        if (fds[i].revents & POLLIN)
+            close_client = handle_client_message(client, compositor);
+        if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL))
+            close_client = 1;
+        if (close_client)
+            client_release(client, compositor, 1);
+    }
+    return ready;
+}
+
+void lh_protocol_server_close(LhProtocolServer *server,
+                              LhCompositor *compositor)
+{
+    size_t i;
+
+    if (!server)
+        return;
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i)
+        client_release(&server->clients[i], compositor, 1);
+    if (server->fd >= 0)
+        close(server->fd);
+    if (server->path[0])
+        unlink(server->path);
+    lh_protocol_server_init(server);
+}
