@@ -47,7 +47,7 @@ int lh_compositor_window_raise(LhCompositor *compositor, uint32_t id);
 int lh_compositor_focus(LhCompositor *compositor, uint32_t id);
 uint32_t lh_compositor_hit_test(const LhCompositor *compositor, int32_t x,
                                 int32_t y);
-LhSurface *lh_compositor_window_surface(LhCompositor *compositor,
+int lh_compositor_window_get_geometry(const LhCompositor *compositor,\n                                      uint32_t id, int32_t *x, int32_t *y,\n                                      uint32_t *width, uint32_t *height);\nLhSurface *lh_compositor_window_surface(LhCompositor *compositor,
                                         uint32_t id);
 int lh_compositor_window_damage(LhCompositor *compositor, uint32_t id,
                                 LhRect local_damage);
