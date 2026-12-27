@@ -54,8 +54,14 @@ static int send_reply(int fd, const LhProtocolMessage *request,
 
     reply.status = status;
     reply.window_id = window_id;
-    sent = send(fd, &reply, sizeof(reply), MSG_NOSIGNAL);
-    return sent == (ssize_t)sizeof(reply) ? 0 : -1;
+    do {
+        sent = send(fd, &reply, sizeof(reply), MSG_DONTWAIT | MSG_NOSIGNAL);
+    } while (sent < 0 && errno == EINTR);
+    if (sent == (ssize_t)sizeof(reply))
+        return 0;
+    if (sent >= 0)
+        errno = EIO;
+    return -1;
 }
 
 static int remove_stale_socket(const char *path)
