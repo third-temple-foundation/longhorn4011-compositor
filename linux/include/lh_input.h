@@ -6,9 +6,16 @@
 #define LH_INPUT_MAX_DEVICES 32
 #define LH_INPUT_PATH_SIZE 256
 #define LH_INPUT_NAME_SIZE 128
-typedef enum LhInputKind { LH_INPUT_KEY=1, LH_INPUT_POINTER_REL=2, LH_INPUT_POINTER_ABS=3, LH_INPUT_POINTER_BUTTON=4 } LhInputKind;
+typedef enum LhInputKind {
+ LH_INPUT_KEY=1, LH_INPUT_POINTER_REL=2, LH_INPUT_POINTER_ABS=3,
+ LH_INPUT_POINTER_BUTTON=4, LH_INPUT_SYN_DROPPED=5
+} LhInputKind;
 typedef struct LhInputEvent { LhInputKind kind; uint16_t code; int32_t value; int64_t time_us; } LhInputEvent;
-typedef struct LhInputDecoder { int dropped; } LhInputDecoder;
+typedef struct LhInputDecoder {
+ int dropped;
+ int sync_needed;
+ uint8_t key_state[(KEY_MAX + 8) / 8];
+} LhInputDecoder;
 typedef struct LhInputDevice {
  int fd; unsigned int keyboard, pointer;
  char path[LH_INPUT_PATH_SIZE], name[LH_INPUT_NAME_SIZE];
