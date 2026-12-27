@@ -27,6 +27,7 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         unsigned char bytes[CMSG_SPACE(sizeof(int))];
     } control;
     ssize_t sent, received;
+    uint32_t expected_type = message->type;
 
     if (!client || client->fd < 0) {
         errno = ENOTCONN;
@@ -56,10 +57,13 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         return -1;
     }
 
-    received = recv(client->fd, message, sizeof(*message), 0);
+    do {
+        received = recv(client->fd, message, sizeof(*message), 0);
+    } while (received < 0 && errno == EINTR);
     if (received != (ssize_t)sizeof(*message) ||
         message->magic != LH_PROTOCOL_MAGIC ||
-        message->version != LH_PROTOCOL_VERSION) {
+        message->version != LH_PROTOCOL_VERSION ||
+        message->type != expected_type) {
         errno = EPROTO;
         return -1;
     }
@@ -167,6 +171,8 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
         int saved = errno;
         munmap(mapping, (size_t)bytes);
         close(memfd);
+        close(client->fd);
+        client->fd = -1;
         errno = saved;
         return -1;
     }
