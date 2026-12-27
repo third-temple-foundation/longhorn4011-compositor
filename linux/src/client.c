@@ -85,8 +85,14 @@ static int receive_packet(int fd, LhProtocolMessage *message,
     ssize_t received;
     unsigned int fd_count = 0;
 
-    if (wait_fd(fd, POLLIN, deadline) <= 0)
-        return -1;
+    {
+        int ready = wait_fd(fd, POLLIN, deadline);
+        if (ready <= 0) {
+            if (ready == 0 && deadline >= 0)
+                errno = ETIMEDOUT;
+            return -1;
+        }
+    }
     memset(&header, 0, sizeof(header));
     memset(&control, 0, sizeof(control));
     vector.iov_base = message;
@@ -189,8 +195,16 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         memcpy(CMSG_DATA(cmsg), &send_fd, sizeof(send_fd));
     }
 
-    if (wait_fd(client->fd, POLLOUT, deadline) <= 0)
-        return -1;
+    {
+        int ready = wait_fd(client->fd, POLLOUT, deadline);
+        if (ready <= 0) {
+            int saved = ready == 0 ? ETIMEDOUT : errno;
+            close(client->fd);
+            client->fd = -1;
+            errno = saved;
+            return -1;
+        }
+    }
     do {
         sent = sendmsg(client->fd, &header, MSG_NOSIGNAL | MSG_DONTWAIT);
     } while (sent < 0 && errno == EINTR);
@@ -201,8 +215,16 @@ static int transact(LhClient *client, LhProtocolMessage *message,
     }
 
     for (;;) {
-        if (receive_packet(client->fd, message, deadline) != 0)
+        if (receive_packet(client->fd, message, deadline) != 0) {
+            int saved = errno;
+            if (saved == ETIMEDOUT || saved == ECONNRESET ||
+                saved == EPROTO) {
+                close(client->fd);
+                client->fd = -1;
+            }
+            errno = saved;
             return -1;
+        }
         if (message->magic != LH_PROTOCOL_MAGIC ||
             message->version != LH_PROTOCOL_VERSION) {
             errno = EPROTO;
