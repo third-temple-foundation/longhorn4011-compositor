@@ -78,6 +78,31 @@ BUILD AND TEST
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests.
 
+LOCAL APPLICATION PROTOCOL
+--------------------------
+The compositor creates:
+    $XDG_RUNTIME_DIR/longhorn4011.sock
+
+The protocol uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED checks,
+and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
+
+Operations:
+- CREATE one window per client connection
+- PRESENT a bounded damage rectangle
+- MOVE the client window
+- DESTROY the client window
+
+Limits: 16 clients, one window per client, 64 MiB per surface.
+The server copies only the submitted damage rectangle into its owned
+surface before acknowledging PRESENT. Clients must not modify the
+shared pixels until the PRESENT reply arrives.
+
+Run the sample client from another terminal on the same user session:
+    ./build/lh-demo
+
+The client protocol currently has no keyboard/pointer event delivery,
+clipboard, text input, decorations, or application lifecycle manager.
+
 NATIVE COMPOSITOR SESSION
 ------------------------
     ./build/lh-linux --run /dev/dri/cardN
