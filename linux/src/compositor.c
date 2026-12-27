@@ -1292,9 +1292,11 @@ done:
         LhSurface *base_surface, *glass_surface;
         LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
         int full = 0;
+        int blur_stage = 0;
 
         if (lh_compositor_init(&c, 5, 5, UINT32_C(0x00000000)) != 0)
             return 1;
+        blur_stage = 1;
         if (lh_compositor_window_create(&c, 0, 0, 5, 5, &base_id) != 0)
             goto blur_fail;
         base_surface = lh_compositor_window_surface(&c, base_id);
@@ -1308,6 +1310,7 @@ done:
             lh_compositor_compose(&c) != 1)
             goto blur_fail;
 
+        blur_stage = 2;
         if (lh_compositor_window_create(&c, 1, 1, 3, 3, &glass_id) != 0)
             goto blur_fail;
         glass_surface = lh_compositor_window_surface(&c, glass_id);
@@ -1327,6 +1330,7 @@ done:
                 &c, glass_id, LH_COMPOSITOR_MAX_BACKDROP_BLUR + 1u) != -1 ||
             errno != ERANGE)
             goto blur_fail;
+        blur_stage = 3;
         if (lh_compositor_compose_damage(&c, damage,
                 LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
             !full || damage[0].x != 0 || damage[0].y != 0 ||
@@ -1336,6 +1340,7 @@ done:
             c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
             goto blur_fail;
 
+        blur_stage = 4;
         if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
                             UINT32_C(0x00000000)) != 0 ||
             lh_compositor_window_damage(&c, base_id,
@@ -1346,18 +1351,21 @@ done:
             !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
             goto blur_fail;
 
+        blur_stage = 5;
         if (lh_compositor_window_set_visible(&c, glass_id, 0) != 0 ||
             !c.full_damage ||
             lh_compositor_compose_damage(&c, damage,
                 LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
             !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000000))
             goto blur_fail;
+        blur_stage = 6;
         if (lh_compositor_window_set_visible(&c, glass_id, 1) != 0 ||
             !c.full_damage ||
             lh_compositor_compose_damage(&c, damage,
                 LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
             !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
             goto blur_fail;
+        blur_stage = 7;
         if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 0) != 0 ||
             lh_compositor_compose(&c) != 1 ||
             c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
@@ -1367,6 +1375,9 @@ done:
     goto blur_test_done;
 
 blur_fail:
+    fprintf(stderr, "COMPOSITOR_BLUR_STAGE=%d PIX=%08x FULL=%u DAMAGE=%zu\\n",
+            blur_stage, c.output.pixels ? c.output.pixels[2 * c.output.stride + 2] : 0,
+            c.full_damage, c.damage_count);
     lh_compositor_destroy(&c);
     return 1;
 
