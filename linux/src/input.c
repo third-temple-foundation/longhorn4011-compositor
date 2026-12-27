@@ -11,14 +11,33 @@
 #define BPL ((unsigned int)(sizeof(unsigned long)*CHAR_BIT))
 #define WORDS(n) (((n)+BPL)/BPL)
 static int bit(const unsigned long *p,unsigned int n){return (p[n/BPL]&(1UL<<(n%BPL)))!=0;}
-void lh_input_decoder_init(LhInputDecoder *d){if(d)d->dropped=0;}
+void lh_input_decoder_init(LhInputDecoder *d){if(d)memset(d,0,sizeof(*d));}
+static int key_state_get(const LhInputDecoder *d,unsigned int code){
+ return (d->key_state[code/8]&(uint8_t)(1u<<(code%8)))!=0;
+}
+static void key_state_set(LhInputDecoder *d,unsigned int code,int pressed){
+ uint8_t mask=(uint8_t)(1u<<(code%8));
+ if(pressed)d->key_state[code/8]|=mask;
+ else d->key_state[code/8]&=(uint8_t)~mask;
+}
 int lh_input_decode(LhInputDecoder *d,const struct input_event *r,LhInputEmit emit,void *ctx){
  LhInputEvent e;
  if(!d||!r||!emit)return -1;
- if(r->type==EV_SYN&&r->code==SYN_DROPPED){d->dropped=1;return 0;}
+ if(r->type==EV_SYN&&r->code==SYN_DROPPED){
+  d->dropped=1;
+  d->sync_needed=1;
+  e.kind=LH_INPUT_SYN_DROPPED;
+  e.code=r->code;
+  e.value=0;
+  e.time_us=(int64_t)r->time.tv_sec*INT64_C(1000000)+(int64_t)r->time.tv_usec;
+  return emit(&e,ctx);
+ }
  if(d->dropped){if(r->type==EV_SYN&&r->code==SYN_REPORT)d->dropped=0;return 0;}
  if(r->type==EV_SYN)return 0;
- switch(r->type){case EV_KEY:e.kind=r->code>=BTN_MISC?LH_INPUT_POINTER_BUTTON:LH_INPUT_KEY;break;
+ switch(r->type){case EV_KEY:
+  e.kind=r->code>=BTN_MISC?LH_INPUT_POINTER_BUTTON:LH_INPUT_KEY;
+  if(r->code<=KEY_MAX)key_state_set(d,r->code,r->value!=0);
+  break;
  case EV_REL:e.kind=LH_INPUT_POINTER_REL;break;case EV_ABS:e.kind=LH_INPUT_POINTER_ABS;break;default:return 0;}
  e.code=r->code;e.value=r->value;e.time_us=(int64_t)r->time.tv_sec*INT64_C(1000000)+(int64_t)r->time.tv_usec;
  return emit(&e,ctx);
@@ -93,6 +112,33 @@ int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit
  }
  return records;
 }
+static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
+{
+ unsigned long current[WORDS(KEY_MAX)];
+ unsigned int code;
+
+ if(!d||!emit||!d->decoder.sync_needed||d->decoder.dropped||!d->path[0])
+  return 0;
+ memset(current,0,sizeof(current));
+ if(ioctl(d->fd,EVIOCGKEY(sizeof(current)),current)<0)
+  return -1;
+ for(code=0;code<=KEY_MAX;code++){
+  int was=key_state_get(&d->decoder,code);
+  int now=bit(current,code);
+  if(was!=now){
+   LhInputEvent event;
+   event.kind=code>=BTN_MISC?LH_INPUT_POINTER_BUTTON:LH_INPUT_KEY;
+   event.code=(uint16_t)code;
+   event.value=now;
+   event.time_us=0;
+   if(emit(&event,ctx)!=0)
+    return -1;
+   key_state_set(&d->decoder,code,now);
+  }
+ }
+ d->decoder.sync_needed=0;
+ return 0;
+}
 int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx){
  struct pollfd fds[LH_INPUT_MAX_DEVICES];
  size_t map[LH_INPUT_MAX_DEVICES];
@@ -123,6 +169,10 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
      int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);
      if(rc<0)return -1;
      total+=rc;
+     if (resync_device_keys(dev, emit, ctx) != 0) {
+      failed=1;
+      break;
+     }
      budget-=(size_t)got;
      continue;
     }
@@ -183,12 +233,13 @@ int lh_input_self_test(void){
 
  r.type = EV_SYN;
  r.code = SYN_DROPPED;
- if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1)
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
+     s.count != 2 || s.last.kind != LH_INPUT_SYN_DROPPED)
   return 1;
  r.type = EV_REL;
  r.code = REL_X;
  r.value = 12;
- if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 || s.count != 1)
+ if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 || s.count != 2)
   return 1;
  r.type = EV_SYN;
  r.code = SYN_REPORT;
@@ -198,13 +249,13 @@ int lh_input_self_test(void){
  r.type = EV_REL;
  r.code = REL_X;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     s.count != 2 || s.last.kind != LH_INPUT_POINTER_REL)
+     s.count != 3 || s.last.kind != LH_INPUT_POINTER_REL)
   return 1;
  r.type = EV_KEY;
  r.code = BTN_LEFT;
  r.value = 1;
  if (lh_input_feed(&d, &r, sizeof(r), test_emit, &s) != 1 ||
-     s.count != 3 || s.last.kind != LH_INPUT_POINTER_BUTTON)
+     s.count != 4 || s.last.kind != LH_INPUT_POINTER_BUTTON)
   return 1;
 
  if (pipe(pipefd) != 0)
@@ -217,7 +268,7 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 1 ||
-     s.count != 4 || d.fd != -1)
+     s.count != 5 || d.fd != -1)
   return 1;
 
  if (lh_input_poll(&d, 1, 0, test_emit, &s) != 0)
@@ -233,7 +284,7 @@ int lh_input_self_test(void){
  }
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 0 ||
-     d.fd != -1 || d.pending_size != 0 || s.count != 4)
+     d.fd != -1 || d.pending_size != 0 || s.count != 5)
   return 1;
  return 0;
 }
