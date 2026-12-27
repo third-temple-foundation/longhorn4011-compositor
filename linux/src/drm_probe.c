@@ -627,6 +627,7 @@ done:
 
 typedef struct DesktopInput {
     LhCompositor *compositor;
+    uint32_t primary_window;
     uint32_t bar_window;
     int32_t pointer_x;
     int32_t pointer_y;
@@ -990,6 +991,7 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     input.compositor = &compositor;
+    input.primary_window = panel_id;
     input.bar_window = bar_id;
     input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
     input.pointer_y = (int32_t)(pick.mode.vdisplay / 2u);
