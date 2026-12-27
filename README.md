@@ -1,4 +1,4 @@
-# Longhorn 4011 Plex Desktop Compositor (Phase 3 — Full Authentic)
+# Longhorn 4011 Plex Desktop Compositor
 
 Pure C99 Win32 desktop compositor built from reverse-engineered **Windows Longhorn Build 4011 (`6.0.4011.0`)** binaries (`DCE.DLL`, `MILRender.dll`, `SHELL32.DLL` ord `#233` / `SidebarData.exe`, `plex.msstyles`, and `INSTALL.WIM`). Zero mock assets, zero third-party frameworks, zero static `d3d9.lib` / `dwmapi.lib` / `winmm.lib` imports.
 
@@ -8,6 +8,7 @@ Pure C99 Win32 desktop compositor built from reverse-engineered **Windows Longho
 3. **Authentic Plex Start Menu + Real App Icons (`HICON`):** Composed from 7 real `StartPanel` bitmaps (`plex.msstyles` `NORMALBLUE`), displays your real Windows username, launches real apps (`PowerShell`, `cmd`, `Notepad`, `Explorer`, `Calculator`), and extracts real 16x16 `HICON`s with two-pass alpha recovery for every titlebar & taskbar button.
 4. **240 Hz Delta-Time `DCE.DLL` / `UXDESK` D3D9 Animations:** QPC-timed ease-out open/restore fade+scale, ease-in minimize/close, and velocity-damped 3D perspective quad tilt when dragging horizontally.
 5. **Authentic Build 4011 Cursors & System Sounds:** 5 real `.cur` cursors and 5 real `.wav` system sounds carved straight from Build 4011 `INSTALL.WIM`, played via dynamically loaded `winmm.dll!PlaySoundA`.
+<img width="1280" height="698" alt="image" src="https://github.com/user-attachments/assets/d1740aab-1528-4e7e-a4ee-210eaa18db92" />
 
 ## Run on Windows 11 (PowerShell 5.1)
 ```powershell
