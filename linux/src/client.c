@@ -293,6 +293,7 @@ int lh_client_transport_self_test(void)
     LhProtocolMessage message;
     int pair[2];
     int pipefd[2];
+    size_t i;
 
     memset(&client, 0, sizeof(client));
     client.fd = -1;
@@ -377,7 +378,43 @@ int lh_client_transport_self_test(void)
     close(pipefd[1]);
     close(pair[0]);
     close(pair[1]);
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0)
+        return 1;
+    client.fd = pair[0];
+    client.window_id = 9;
+    for (i = 0; i < sizeof(client.events) / sizeof(client.events[0]); ++i) {
+        LhProtocolMessage queued;
+        memset(&queued, 0, sizeof(queued));
+        queued.type = LH_PROTOCOL_EVENT;
+        queued.event_kind = LH_INPUT_KEY;
+        if (queue_event(&client, &queued) != 0)
+            goto fail_overflow;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = client.window_id;
+    if (send(pair[1], &message, sizeof(message), 0) !=
+        (ssize_t)sizeof(message))
+        goto fail_overflow;
+    errno = 0;
+    if (transact(&client, &(LhProtocolMessage){
+            .magic = LH_PROTOCOL_MAGIC,
+            .version = LH_PROTOCOL_VERSION,
+            .type = LH_PROTOCOL_MOVE,
+            .window_id = client.window_id
+        }, -1) == 0 || errno != ENOBUFS || client.fd >= 0)
+        goto fail_overflow;
+    close(pair[1]);
     return 0;
+
+fail_overflow:
+    if (client.fd >= 0)
+        close(client.fd);
+    close(pair[1]);
+    return 1;
 
 fail_ancillary:
     close(pipefd[0]);
