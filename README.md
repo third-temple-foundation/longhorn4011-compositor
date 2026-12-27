@@ -4,6 +4,92 @@ Pure C99 Win32 desktop shell and out-of-process compositor modeled on our revers
 
 Zero external frameworks or runtimes. Links only standard Windows DLLs (`user32`, `gdi32`, `kernel32`, `shell32`, `advapi32`), with `d3d9.dll`, `dwmapi.dll`, `winmm.dll`, and `wininet.dll` loaded dynamically via `LoadLibraryA`.
 
+### Showcases
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./workspacelonghorn4011phase5_shotsshot_start.bmp">
+        <img src="./workspacelonghorn4011phase5_shotsshot_start.bmp" width="100%" alt="Start Menu & Compositor" />
+      </a>
+      <p><strong>01 · Start Menu &amp; Compositor Shell</strong><br/>
+      <code>./workspacelonghorn4011phase5_shotsshot_start.bmp</code></p>
+      <details>
+        <summary>Inspect Shot Details</summary>
+        <ul>
+          <li><strong>Source modules:</strong> <code>start_menu.c</code>, <code>compositor.c</code>, <code>sidebar.c</code></li>
+          <li><strong>What to verify:</strong> Start menu alignment above the taskbar, tray width/clock spacing, and clean HUD readout without overlapping captured windows.</li>
+        </ul>
+      </details>
+    </td>
+    <td width="50%" valign="top">
+      <a href="./workspacelonghorn4011phase5_shotsshot_ctx.bmp">
+        <img src="./workspacelonghorn4011phase5_shotsshot_ctx.bmp" width="100%" alt="Context Menu & Desktop Icons" />
+      </a>
+      <p><strong>02 · Context Menu &amp; Desktop Icons</strong><br/>
+      <code>./workspacelonghorn4011phase5_shotsshot_ctx.bmp</code></p>
+      <details>
+        <summary>Inspect Shot Details</summary>
+        <ul>
+          <li><strong>Source modules:</strong> <code>desktop_icons.c</code>, <code>plex_chrome.c</code></li>
+          <li><strong>What to verify:</strong> Crisp 9-slice / bitmap borders on popup menus, readable icon labels, and accurate hit/selection boundaries.</li>
+        </ul>
+      </details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./workspacelonghorn4011phase5_shotsshot_settings.bmp">
+        <img src="./workspacelonghorn4011phase5_shotsshot_settings.bmp" width="100%" alt="Settings Panel" />
+      </a>
+      <p><strong>03 · Longhorn 4011 Properties (<code>F2</code>)</strong><br/>
+      <code>./workspacelonghorn4011phase5_shotsshot_settings.bmp</code></p>
+      <details>
+        <summary>Inspect Shot Details</summary>
+        <ul>
+          <li><strong>Source modules:</strong> <code>lh_settings.c</code>, <code>lh_media.c</code></li>
+          <li><strong>What to verify:</strong> Controls for renderer backend, frame pacing, animations, cursor schemes, system sounds, wallpapers, and user account pictures persisting to <code>lh_compositor.ini</code>.</li>
+        </ul>
+      </details>
+    </td>
+    <td width="50%" valign="top">
+      <a href="./workspacelonghorn4011phase5_shotsshot_winfs.bmp">
+        <img src="./workspacelonghorn4011phase5_shotsshot_winfs.bmp" width="100%" alt="WinFS Search" />
+      </a>
+      <p><strong>04 · WinFS Schema Local Search (<code>Ctrl+F</code>)</strong><br/>
+      <code>./workspacelonghorn4011phase5_shotsshot_winfs.bmp</code></p>
+      <details>
+        <summary>Inspect Shot Details</summary>
+        <ul>
+          <li><strong>Source modules:</strong> <code>winfs_search.c</code></li>
+          <li><strong>What to verify:</strong> Search input focus, result layout, and local indexing behavior without external database dependencies.</li>
+        </ul>
+      </details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./workspacelonghorn4011phase5_shotsshot_logoff.bmp">
+        <img src="./workspacelonghorn4011phase5_shotsshot_logoff.bmp" width="100%" alt="Logoff & Turn Off Dialog" />
+      </a>
+      <p><strong>05 · Turn Off / Exit Dialog (<code>Esc</code>)</strong><br/>
+      <code>./workspacelonghorn4011phase5_shotsshot_logoff.bmp</code></p>
+      <details>
+        <summary>Inspect Shot Details</summary>
+        <ul>
+          <li><strong>Source modules:</strong> <code>logoff_dialog.c</code>, <code>tray_info.c</code></li>
+          <li><strong>What to verify:</strong> Modal centering, button states, and clean dismissal/exit behavior.</li>
+        </ul>
+      </details>
+    </td>
+    <td width="50%" valign="top">
+      <p><strong>Asset &amp; Branch Notes</strong></p>
+      <ul>
+        <li>These 5 <code>.bmp</code> captures belong to the Phase 5 workspace (<code>lh_compositor-p5</code>) alongside the 105 extracted Build 4011 assets in <code>assets/</code>.</li>
+        <li>Keep <code>lh_compositor-p5</code> isolated from <code>main</code> (Phase 3 baseline) until Phase 5 build and runtime checks are finalized.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 ---
 
 ## Quick Start (Windows 11 / PowerShell 5.1)
