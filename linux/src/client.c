@@ -111,6 +111,14 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         errno = -message->status;
         return -1;
     }
+    if ((expected_type == LH_PROTOCOL_CREATE && !message->window_id) ||
+        (expected_type == LH_PROTOCOL_DESTROY && message->window_id != 0) ||
+        (expected_type != LH_PROTOCOL_CREATE &&
+         expected_type != LH_PROTOCOL_DESTROY &&
+         message->window_id != client->window_id)) {
+        errno = EPROTO;
+        return -1;
+    }
     return 0;
 }
 
@@ -292,10 +300,14 @@ int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
     } while (received < 0 && errno == EINTR);
     if (received <= 0)
         return (int)received;
-    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+    if (descriptor.revents & (POLLERR | POLLNVAL) ||
+        ((descriptor.revents & POLLHUP) &&
+         !(descriptor.revents & POLLIN))) {
         errno = ECONNRESET;
         return -1;
     }
+    if (!(descriptor.revents & POLLIN))
+        return 0;
 
     do {
         received = recv(client->fd, &message, sizeof(message), 0);
