@@ -244,9 +244,29 @@ static int apply_key_state(LhInputDecoder *decoder,
  return 0;
 }
 
+static int emit_absolute_position(LhInputEmit emit, void *ctx,
+                                   int32_t x, int32_t y)
+{
+ LhInputEvent event = {
+  .kind = LH_INPUT_POINTER_ABS,
+  .code = ABS_X,
+  .value = x,
+  .time_us = 0
+ };
+
+ if (!emit)
+  return -1;
+ if (emit(&event, ctx) != 0)
+  return -1;
+ event.code = ABS_Y;
+ event.value = y;
+ return emit(&event, ctx);
+}
+
 static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
 {
  unsigned long current[WORDS(KEY_MAX)];
+ struct input_absinfo abs_x, abs_y;
 
  if (!d || !emit || !d->decoder.sync_needed || d->decoder.dropped ||
      !d->path[0])
@@ -258,7 +278,14 @@ static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
  memset(current,0,sizeof(current));
  if(ioctl(d->fd,EVIOCGKEY(sizeof(current)),current)<0)
   return -1;
- return apply_key_state(&d->decoder,current,emit,ctx);
+ if (apply_key_state(&d->decoder,current,emit,ctx) != 0)
+  return -1;
+ if (!d->absolute_pointer)
+  return 0;
+ if (ioctl(d->fd,EVIOCGABS(ABS_X),&abs_x) < 0 ||
+     ioctl(d->fd,EVIOCGABS(ABS_Y),&abs_y) < 0)
+  return -1;
+ return emit_absolute_position(emit,ctx,abs_x.value,abs_y.value);
 }
 
 typedef struct LhInputDispatch {
@@ -529,5 +556,16 @@ int lh_input_self_test(void){
     s.history[9].kind!=LH_INPUT_POINTER_BUTTON||
     s.history[9].code!=BTN_LEFT||s.history[9].value!=1||d.fd!=-1)
   return 1;
+ {
+  LhInputDispatch dispatch = {&d, test_emit, &s};
+  s = (TestState){0};
+  if (emit_absolute_position(emit_calibrated,&dispatch,600,1200) != 0 ||
+      s.count != 2 ||
+      s.history[0].kind != LH_INPUT_POINTER_ABS ||
+      s.history[0].code != ABS_X || s.history[0].value != 50 ||
+      s.history[1].kind != LH_INPUT_POINTER_ABS ||
+      s.history[1].code != ABS_Y || s.history[1].value != 50)
+   return 1;
+ }
  return 0;
 }

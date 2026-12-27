@@ -59,7 +59,9 @@ INPUT PATH
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
 - seed the decoder key bitmap from EVIOCGKEY when each device is opened
-- resynchronize EV_KEY state through EVIOCGKEY after dropped frames
+- resynchronize key and button state through EVIOCGKEY after dropped frames
+- resynchronize absolute pointer coordinates through EVIOCGABS after dropped frames
+- relative pointer deltas lost during SYN_DROPPED cannot be reconstructed
 - hotplug rescans and reopens device nodes with a fresh key-state baseline
 - no synthetic key-down events are emitted for keys already held at open
 - built-in US keymap maps printable letters, digits and punctuation to ASCII
