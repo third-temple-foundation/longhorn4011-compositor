@@ -766,6 +766,13 @@ static int copy_compositor_to_scanout(const LhCompositor *compositor,
         }
         row_bytes = (size_t)r->width * sizeof(uint32_t);
         for (y = (uint32_t)r->y; y < (uint32_t)bottom; ++y) {
+            uint64_t destination_end =
+                (uint64_t)y * display->pitch +
+                right * sizeof(uint32_t);
+            if (destination_end > display->size) {
+                errno = ERANGE;
+                return -1;
+            }
             unsigned char *dst = (unsigned char *)display->map +
                                  (size_t)y * display->pitch +
                                  (size_t)(uint32_t)r->x * sizeof(uint32_t);
