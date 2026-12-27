@@ -24,6 +24,18 @@ static void client_init(LhProtocolClient *client)
     client->memfd = -1;
 }
 
+void lh_protocol_server_init(LhProtocolServer *server)
+{
+    size_t i;
+
+    if (!server)
+        return;
+    memset(server, 0, sizeof(*server));
+    server->fd = -1;
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i)
+        client_init(&server->clients[i]);
+}
+
 static void client_release(LhProtocolClient *client,
                            LhCompositor *compositor, int close_socket)
 {
