@@ -880,6 +880,21 @@ int lh_protocol_server_send_input(LhProtocolServer *server,
                              pointer_x, pointer_y);
 }
 
+int lh_protocol_server_send_input_to_window(
+    LhProtocolServer *server, LhCompositor *compositor,
+    uint32_t window_id, const LhInputEvent *event,
+    int32_t pointer_x, int32_t pointer_y)
+{
+    if (!server || !compositor || !window_id || !event) {
+        errno = EINVAL;
+        return -1;
+    }
+    return send_window_event(server, compositor, window_id,
+                             (uint32_t)event->kind, event->code,
+                             event->value, event->time_us,
+                             pointer_x, pointer_y);
+}
+
 int lh_protocol_server_send_text(LhProtocolServer *server,
                                  LhCompositor *compositor,
                                  uint32_t codepoint)

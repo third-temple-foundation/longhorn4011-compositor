@@ -1020,6 +1020,7 @@ typedef struct DesktopInput {
     unsigned int meta_down;
     unsigned int caps_lock;
     uint8_t pointer_buttons_consumed[(KEY_MAX + 8u) / 8u];
+    uint32_t pointer_button_targets[KEY_MAX + 1u];
 } DesktopInput;
 
 static unsigned int desktop_key_down(const DesktopInput *input,
@@ -1124,6 +1125,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         input->drag_id = 0;
         memset(input->pointer_buttons_consumed, 0,
                sizeof(input->pointer_buttons_consumed));
+        memset(input->pointer_button_targets, 0,
+               sizeof(input->pointer_button_targets));
         (void)lh_protocol_server_send_input(input->protocol,
                                             input->compositor, event,
                                             input->pointer_x,
@@ -1229,6 +1232,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             uint32_t id;
 
             desktop_button_set_consumed(input, event->code, 0);
+            if (event->code <= KEY_MAX)
+                input->pointer_button_targets[event->code] = 0;
             if (left_button) {
                 int action;
 
@@ -1281,6 +1286,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                 input->protocol, input->compositor, id);
                             return 0;
                         }
+                        desktop_button_set_consumed(input, event->code, 1);
                         {
                             int64_t offset_x = (int64_t)input->pointer_x - x;
                             int64_t offset_y = (int64_t)input->pointer_y - y;
@@ -1295,10 +1301,25 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                         return 0;
                     }
                 }
+                if (event->code <= KEY_MAX)
+                    input->pointer_button_targets[event->code] = id;
+                (void)lh_protocol_server_send_input_to_window(
+                    input->protocol, input->compositor, id, event,
+                    input->pointer_x, input->pointer_y);
+                return 0;
             }
         } else if (event->value == 0) {
             if (desktop_button_is_consumed(input, event->code)) {
                 desktop_button_set_consumed(input, event->code, 0);
+                return 0;
+            }
+            if (event->code <= KEY_MAX &&
+                input->pointer_button_targets[event->code]) {
+                uint32_t target = input->pointer_button_targets[event->code];
+                input->pointer_button_targets[event->code] = 0;
+                (void)lh_protocol_server_send_input_to_window(
+                    input->protocol, input->compositor, target, event,
+                    input->pointer_x, input->pointer_y);
                 return 0;
             }
             if (left_button && input->drag_id) {
@@ -1347,6 +1368,7 @@ int lh_drm_desktop_input_self_test(void)
     uint32_t app_id = 0;
     uint32_t second_app_id = 0;
     int pair[2] = {-1, -1};
+    int second_pair[2] = {-1, -1};
     size_t i;
     unsigned int button_code;
     int result = 1;
@@ -1387,7 +1409,14 @@ int lh_drm_desktop_input_self_test(void)
 
     if (lh_compositor_window_create(&compositor, 24, 120, 120, 100,
                                     &second_app_id) != 0 ||
-        lh_compositor_focus(&compositor, app_id) != 0)
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                   0, second_pair) != 0)
+        goto done;
+    protocol.clients[1].fd = second_pair[0];
+    second_pair[0] = -1;
+    protocol.clients[1].window_id = second_app_id;
+    protocol.clients[1].uid = geteuid();
+    if (lh_compositor_focus(&compositor, app_id) != 0)
         goto done;
     memset(&tab, 0, sizeof(tab));
     tab.kind = LH_INPUT_KEY;
@@ -1403,6 +1432,8 @@ int lh_drm_desktop_input_self_test(void)
         goto done;
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
 
     memset(&button, 0, sizeof(button));
     button.kind = LH_INPUT_POINTER_BUTTON;
@@ -1505,6 +1536,48 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[3].event_value != 0)
         goto done;
 
+    /*
+     * A button release must return to the client that received its press,
+     * even if keyboard focus changes while the physical button is held.
+     */
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    button.code = BTN_LEFT;
+    input.pointer_x = 320;
+    input.pointer_y = 200;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        input.pointer_button_targets[BTN_LEFT] != app_id ||
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[1].output_count != 0)
+        goto done;
+    if (lh_compositor_focus(&compositor, second_app_id) != 0 ||
+        lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    input.pointer_x = 60;
+    input.pointer_y = 150;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        input.pointer_button_targets[BTN_LEFT] != 0 ||
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[0].output[0].event_code != BTN_LEFT ||
+        protocol.clients[0].output[0].event_value != 0 ||
+        protocol.clients[1].output_count != 0)
+        goto done;
+    if (lh_compositor_focus(&compositor, app_id) != 0 ||
+        lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+
     button.code = BTN_LEFT;
     input.pointer_x = 465;
     input.pointer_y = 168;
@@ -1542,6 +1615,10 @@ done:
         close(pair[0]);
     if (pair[1] >= 0)
         close(pair[1]);
+    if (second_pair[0] >= 0)
+        close(second_pair[0]);
+    if (second_pair[1] >= 0)
+        close(second_pair[1]);
     return result;
 }
 
