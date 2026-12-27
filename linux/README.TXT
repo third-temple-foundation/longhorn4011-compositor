@@ -3,8 +3,9 @@ LONGHORN 4011 PLEX — LINUX NATIVE PORT
 
 STATUS
 ------
-DRM PROBE + LEGACY KMS DUMB-BUFFER MODESET TEST.
-NOT A DESKTOP COMPOSITOR YET.
+NATIVE DRM/KMS PROBE + DUMB-BUFFER TEST.
+EVDEV EVENT DECODER + SOFTWARE SURFACE PRIMITIVES.
+NOT A RUNNABLE DESKTOP COMPOSITOR YET.
 
 GOAL
 ----
@@ -35,21 +36,34 @@ DRM/KMS -> dumb buffer -> mmap -> XRGB8888 software pattern -> scanout
 The dumb buffer is a primitive CPU-renderable scanout allocation.
 It is not a GPU rendering API and is not hardware acceleration.
 
-FIRST DISPLAY TEST
-------------------
-Build:
-    make
+CURRENT SOFTWARE PRIMITIVES
+---------------------------
+EVDEV:
+- open one /dev/input/eventN device nonblocking
+- normalize EV_KEY, EV_REL and EV_ABS records
+- classify BTN_* records as pointer buttons
+- discard records between SYN_DROPPED and the next SYN_REPORT
+- synthetic decoder tests; no device enumeration or poll loop yet
 
-Pure memory/pitch test:
-    make check
+SURFACES:
+- owned XRGB32 CPU pixel allocation
+- clipped rectangle fill
+- clipped source-to-destination blit
+- synthetic bounds and clipping tests
+- no alpha compositing, damage regions or window stack yet
+
+BUILD AND TEST
+--------------
+    make clean all check
+
+The CI uses strict C11 warnings with -Werror and installs libdrm-dev.
+The self-test reports separate DRM memory, evdev decoder and software
+surface results.
 
 Inspect a DRM device without changing display state:
     sudo ./build/lh-linux --probe /dev/dri/cardN
 
 Explicitly take over one compatible connector for five seconds:
-    sudo ./build/lh-linux --modeset-test /dev/dri/cardN
-
-Choose a hold time from 1 to 60 seconds:
     sudo ./build/lh-linux --modeset-test /dev/dri/cardN 5
 
 WARNING
@@ -69,26 +83,26 @@ switch that revokes DRM master can prevent userspace restoration.
 A failed restore is printed and scanout framebuffer removal is
 deliberately skipped; closing the DRM fd is left to kernel cleanup.
 
-CURRENT LIMITS
---------------
-- one connector / one CRTC at a time
-- legacy KMS modeset API, not atomic modesetting
-- XRGB8888 dumb buffer
-- software test pattern only
-- no page flipping or vblank scheduling
-- no evdev input yet
-- no application surfaces or window management
-- no Plex shell yet
-- no GPU acceleration yet
+NOT IMPLEMENTED
+---------------
+- evdev device enumeration and poll/read loop
+- VT/session ownership and automatic DRM master handoff
+- atomic KMS, page flipping and vblank scheduling
+- multi-output layout
+- input focus and window routing
+- application surface protocol
+- window lifecycle, stacking and damage tracking
+- alpha blending and GPU acceleration
+- Plex decorations, taskbar, Start menu, sidebar and wallpaper
 
 NEXT
 ----
-1. Validate modeset/restore on a disposable Linux VT and real GPU.
-2. Add evdev discovery and input event normalization.
-3. Add the software compositor core and damage tracking.
-4. Define an application surface protocol owned by this project.
-5. Port Plex chrome, taskbar, Start menu, sidebar and wallpaper.
-6. Add a native accelerated renderer after the software path is correct.
+1. Add evdev device enumeration, capability filtering and poll/read loop.
+2. Add an input event queue and pointer/key state.
+3. Add surface damage tracking and pixel compositing.
+4. Build a minimal compositor scene and window stack.
+5. Define an application surface protocol owned by this project.
+6. Port Plex chrome and shell after the native display path is stable.
 
 LICENSE / ASSETS
 ----------------
