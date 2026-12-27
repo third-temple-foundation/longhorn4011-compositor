@@ -64,7 +64,10 @@ int lh_surface_blit(LhSurface *dst, const LhSurface *src,
     int64_t top = y;
     int64_t right;
     int64_t bottom;
-    int64_t sx, sy;
+    int64_t rows;
+    int64_t row;
+    size_t copy_bytes;
+    int reverse_rows;
 
     if (!dst || !src || !dst->pixels || !src->pixels ||
         dst->stride < dst->width || src->stride < src->width)
@@ -76,24 +79,37 @@ int lh_surface_blit(LhSurface *dst, const LhSurface *src,
     if (top < 0) top = 0;
     if (right > dst->width) right = dst->width;
     if (bottom > dst->height) bottom = dst->height;
+    if (left >= right || top >= bottom)
+        return 0;
 
-    for (sy = top - y; sy < bottom - y; ++sy) {
-        for (sx = left - x; sx < right - x; ++sx) {
-            dst->pixels[(size_t)(sy + y) * dst->stride + (size_t)(sx + x)] =
-                src->pixels[(size_t)sy * src->stride + (size_t)sx];
-        }
+    rows = bottom - top;
+    copy_bytes = (size_t)(right - left) * sizeof(uint32_t);
+    reverse_rows = dst->pixels == src->pixels && y > 0;
+
+    for (row = 0; row < rows; ++row) {
+        int64_t offset = reverse_rows ? rows - row - 1 : row;
+        int64_t dest_y = top + offset;
+        int64_t source_y = dest_y - y;
+        int64_t source_x = left - x;
+        uint32_t *dest_row = dst->pixels +
+            (size_t)dest_y * dst->stride + (size_t)left;
+        const uint32_t *source_row = src->pixels +
+            (size_t)source_y * src->stride + (size_t)source_x;
+
+        memmove(dest_row, source_row, copy_bytes);
     }
     return 0;
 }
 
 int lh_surface_self_test(void)
 {
-    LhSurface dst = {0}, src = {0};
+    LhSurface dst = {0}, src = {0}, overlap = {0};
     LhRect rect = {-1, 1, 3, 2};
     int result = 1;
 
     if (lh_surface_init(&dst, 4, 3) != 0 ||
-        lh_surface_init(&src, 2, 2) != 0)
+        lh_surface_init(&src, 2, 2) != 0 ||
+        lh_surface_init(&overlap, 5, 3) != 0)
         goto done;
 
     if (lh_surface_fill(&dst, rect, UINT32_C(0x00112233)) != 0 ||
@@ -110,8 +126,50 @@ int lh_surface_self_test(void)
         dst.pixels[11] != UINT32_C(0x00ABCDEF))
         goto done;
 
+    for (size_t y_index = 0; y_index < overlap.height; ++y_index) {
+        for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+            overlap.pixels[y_index * overlap.stride + x_index] =
+                (uint32_t)(y_index * 10 + x_index + 1);
+        }
+    }
+    if (lh_surface_blit(&overlap, &overlap, 1, 0) != 0 ||
+        overlap.pixels[0] != 1 || overlap.pixels[1] != 1 ||
+        overlap.pixels[2] != 2 || overlap.pixels[3] != 3 ||
+        overlap.pixels[4] != 4)
+        goto done;
+
+    for (size_t y_index = 0; y_index < overlap.height; ++y_index) {
+        for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+            overlap.pixels[y_index * overlap.stride + x_index] =
+                (uint32_t)(y_index * 10 + x_index + 1);
+        }
+    }
+    if (lh_surface_blit(&overlap, &overlap, 0, 1) != 0)
+        goto done;
+    for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+        if (overlap.pixels[overlap.stride + x_index] != x_index + 1 ||
+            overlap.pixels[2 * overlap.stride + x_index] != x_index + 11)
+            goto done;
+    }
+
+    for (size_t y_index = 0; y_index < overlap.height; ++y_index) {
+        for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+            overlap.pixels[y_index * overlap.stride + x_index] =
+                (uint32_t)(y_index * 10 + x_index + 1);
+        }
+    }
+    if (lh_surface_blit(&overlap, &overlap, 0, -1) != 0)
+        goto done;
+    for (size_t x_index = 0; x_index < overlap.width; ++x_index) {
+        if (overlap.pixels[x_index] != x_index + 11 ||
+            overlap.pixels[overlap.stride + x_index] != x_index + 21 ||
+            overlap.pixels[2 * overlap.stride + x_index] != x_index + 21)
+            goto done;
+    }
+
     result = 0;
 done:
+    lh_surface_destroy(&overlap);
     lh_surface_destroy(&src);
     lh_surface_destroy(&dst);
     return result;
