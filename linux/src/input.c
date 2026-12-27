@@ -112,6 +112,7 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  for(nfds_t i=0;i<n;i++){
   LhInputDevice *dev=&d[map[i]];
   int drained=0;
+  int failed=0;
   if(fds[i].revents&POLLIN){
    size_t budget=65536;
    while(budget){
@@ -136,11 +137,12 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
      break;
     }
     drained=1;
+    failed=1;
     break;
    }
   }
   if(dev->fd>=0 &&
-     (fds[i].revents&(POLLERR|POLLNVAL) ||
+     (failed || (fds[i].revents&(POLLERR|POLLNVAL)) ||
       ((fds[i].revents&POLLHUP) &&
        (!(fds[i].revents&POLLIN)||drained)))){
    close(dev->fd);
