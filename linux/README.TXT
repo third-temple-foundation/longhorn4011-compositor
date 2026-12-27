@@ -98,7 +98,9 @@ SURFACES
 - page-flip completion is drained before VT release and display restoration
 - XRGB opaque surfaces remain the default for existing clients
 - opt-in ARGB32 surfaces with per-pixel alpha and per-window opacity multiplication
-- shell taskbar, sidebar and launcher use translucent opacity values
+- Plex topbar, taskbar, sidebar and launcher use CPU backdrop box blur with translucent XRGB surfaces
+- backdrop blur uses a bounded radius of 1..12 pixels and a retained scratch image
+- while a visible backdrop-blur surface is active, damage invalidation conservatively falls back to full-frame recomposition so blur never samples stale scanout pixels
 - shell-owned surfaces consume pointer clicks without stealing application focus
 - all evdev pointer buttons retain press/release routing across shell and application surfaces
 - application pointer and keyboard releases return to the client that received the matching press, even after focus changes
@@ -106,7 +108,7 @@ SURFACES
 - SYN_DROPPED synthesizes releases for every captured key and pointer button before resynchronizing
 - shell hits never steal focus; titlebar close consumes its matching release
 - Tab cycles visible application windows and never focuses shell-owned surfaces
-- no atomic KMS, multi-output, shell per-pixel glass material or blur
+- no atomic KMS, multi-output, shader-based glass materials, GPU acceleration or IME
 - CPU composition remains unaccelerated; no GPU rendering path
 - fixed 64-window scene limit; up to 16 same-UID local clients
 - server-side titlebars and close controls for application windows

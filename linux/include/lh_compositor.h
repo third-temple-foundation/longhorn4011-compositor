@@ -10,6 +10,7 @@
 #define LH_COMPOSITOR_MAX_DAMAGE 64
 #define LH_COMPOSITOR_TITLEBAR_HEIGHT 24
 #define LH_COMPOSITOR_TITLE_SIZE 64
+#define LH_COMPOSITOR_MAX_BACKDROP_BLUR 12
 #define LH_PIXEL_FORMAT_XRGB32 UINT32_C(1)
 #define LH_PIXEL_FORMAT_ARGB32 UINT32_C(2)
 
@@ -20,6 +21,7 @@ typedef struct LhCompositorWindow {
     unsigned int visible;
     unsigned int decorated;
     uint8_t opacity;
+    uint8_t backdrop_blur_radius;
     uint32_t pixel_format;
     char title[LH_COMPOSITOR_TITLE_SIZE];
     LhSurface surface;
@@ -27,6 +29,8 @@ typedef struct LhCompositorWindow {
 
 typedef struct LhCompositor {
     LhSurface output;
+    uint32_t *blur_scratch;
+    size_t blur_scratch_pixels;
     uint32_t background;
     uint32_t background_bottom;
     unsigned int background_gradient;
@@ -62,6 +66,9 @@ int lh_compositor_window_set_title(LhCompositor *compositor, uint32_t id,
                                    const char *title);
 int lh_compositor_window_set_opacity(LhCompositor *compositor, uint32_t id,
                                      unsigned int opacity);
+int lh_compositor_window_set_backdrop_blur(LhCompositor *compositor,
+                                           uint32_t id,
+                                           unsigned int radius);
 int lh_compositor_window_set_pixel_format(LhCompositor *compositor,
                                           uint32_t id, uint32_t format);
 uint32_t lh_compositor_hit_test(const LhCompositor *compositor, int32_t x,

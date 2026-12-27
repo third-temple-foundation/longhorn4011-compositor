@@ -5,6 +5,7 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static LhCompositorWindow *find_window(LhCompositor *c, uint32_t id,
@@ -70,6 +71,23 @@ static void damage_bounds(LhCompositor *c, int64_t x, int64_t y,
 
     if (!c || c->full_damage || !width || !height)
         return;
+
+    /*
+     * Backdrop blur depends on pixels outside the changed rectangle. Until a
+     * retained underlay cache exists, rebuild the complete scene whenever a
+     * visible translucent blur window is present. This keeps the pixels used
+     * as blur input authoritative instead of sampling stale scanout contents.
+     */
+    for (i = 0; i < c->window_count; ++i) {
+        const LhCompositorWindow *window = &c->windows[i];
+        if (window->visible && window->backdrop_blur_radius &&
+            window->opacity < UINT8_MAX &&
+            window->pixel_format == LH_PIXEL_FORMAT_XRGB32) {
+            c->damage_count = 0;
+            c->full_damage = 1;
+            return;
+        }
+    }
 
     right = x + (int64_t)width;
     bottom = y + (int64_t)height;
@@ -300,6 +318,87 @@ static void draw_cursor_region(LhCompositor *c, const LhRect *damage)
     }
 }
 
+static void blur_backdrop_region(LhCompositor *c,
+                                    const LhCompositorWindow *w,
+                                    const LhRect *damage)
+{
+    int64_t left = w->x > damage->x ? w->x : damage->x;
+    int64_t top = w->y > damage->y ? w->y : damage->y;
+    int64_t right = (int64_t)w->x + w->surface.width;
+    int64_t bottom = (int64_t)w->y + w->surface.height;
+    int64_t damage_right = (int64_t)damage->x + damage->width;
+    int64_t damage_bottom = (int64_t)damage->y + damage->height;
+    int64_t copy_left, copy_top, copy_right, copy_bottom;
+    unsigned int radius = w->backdrop_blur_radius;
+    int64_t y;
+
+    if (!radius || w->opacity == UINT8_MAX ||
+        w->pixel_format != LH_PIXEL_FORMAT_XRGB32 || !c->blur_scratch)
+        return;
+    if (right > damage_right) right = damage_right;
+    if (bottom > damage_bottom) bottom = damage_bottom;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > c->output.width) right = c->output.width;
+    if (bottom > c->output.height) bottom = c->output.height;
+    if (left >= right || top >= bottom)
+        return;
+
+    copy_left = left - (int64_t)radius;
+    copy_top = top - (int64_t)radius;
+    copy_right = right + (int64_t)radius;
+    copy_bottom = bottom + (int64_t)radius;
+    if (copy_left < 0) copy_left = 0;
+    if (copy_top < 0) copy_top = 0;
+    if (copy_right > c->output.width) copy_right = c->output.width;
+    if (copy_bottom > c->output.height) copy_bottom = c->output.height;
+
+    for (y = copy_top; y < copy_bottom; ++y) {
+        size_t offset = (size_t)y * c->output.stride + (size_t)copy_left;
+        size_t count = (size_t)(copy_right - copy_left);
+        memcpy(c->blur_scratch + offset, c->output.pixels + offset,
+               count * sizeof(uint32_t));
+    }
+
+    for (y = top; y < bottom; ++y) {
+        int64_t x;
+        int64_t y0 = y - (int64_t)radius;
+        int64_t y1 = y + (int64_t)radius;
+        if (y0 < 0) y0 = 0;
+        if (y1 >= c->output.height) y1 = (int64_t)c->output.height - 1;
+        for (x = left; x < right; ++x) {
+            int64_t x0 = x - (int64_t)radius;
+            int64_t x1 = x + (int64_t)radius;
+            uint64_t red = 0, green = 0, blue = 0;
+            uint32_t samples = 0;
+            int64_t sy;
+
+            if (x0 < 0) x0 = 0;
+            if (x1 >= c->output.width)
+                x1 = (int64_t)c->output.width - 1;
+            for (sy = y0; sy <= y1; ++sy) {
+                int64_t sx;
+                const uint32_t *row = c->blur_scratch +
+                    (size_t)sy * c->output.stride;
+                for (sx = x0; sx <= x1; ++sx) {
+                    uint32_t pixel = row[sx];
+                    red += (pixel >> 16) & 0xffu;
+                    green += (pixel >> 8) & 0xffu;
+                    blue += pixel & 0xffu;
+                    ++samples;
+                }
+            }
+            if (samples) {
+                c->output.pixels[(size_t)y * c->output.stride +
+                                 (size_t)x] =
+                    ((uint32_t)(red / samples) << 16) |
+                    ((uint32_t)(green / samples) << 8) |
+                    (uint32_t)(blue / samples);
+            }
+        }
+    }
+}
+
 static void draw_window_region(LhCompositor *c,
                                const LhCompositorWindow *w,
                                const LhRect *damage)
@@ -319,6 +418,8 @@ static void draw_window_region(LhCompositor *c,
     draw_titlebar(c, w, damage);
     if (left >= right || top >= bottom)
         return;
+
+    blur_backdrop_region(c, w, damage);
 
     for (y = top; y < bottom; ++y) {
         uint32_t *dst = c->output.pixels +
@@ -405,6 +506,7 @@ void lh_compositor_destroy(LhCompositor *c)
     for (i = 0; i < c->window_count; ++i)
         lh_surface_destroy(&c->windows[i].surface);
     lh_surface_destroy(&c->output);
+    free(c->blur_scratch);
     memset(c, 0, sizeof(*c));
 }
 
@@ -503,6 +605,8 @@ int lh_compositor_window_set_visible(LhCompositor *c, uint32_t id, int visible)
     if (w->visible != next) {
         damage_window_bounds(c, w);
         w->visible = next;
+        if (next)
+            damage_window_bounds(c, w);
         if (!next && c->focused_id == id) {
             c->focused_id = 0;
             for (size_t i = c->window_count; i > 0; --i) {
@@ -599,6 +703,32 @@ int lh_compositor_window_set_title(LhCompositor *c, uint32_t id,
     return 0;
 }
 
+static int ensure_blur_scratch(LhCompositor *c)
+{
+    size_t pixels;
+
+    if (!c || !c->output.pixels) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (c->blur_scratch)
+        return 0;
+    if ((size_t)c->output.stride > SIZE_MAX / c->output.height) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    pixels = (size_t)c->output.stride * c->output.height;
+    if (pixels > SIZE_MAX / sizeof(uint32_t)) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    c->blur_scratch = malloc(pixels * sizeof(uint32_t));
+    if (!c->blur_scratch)
+        return -1;
+    c->blur_scratch_pixels = pixels;
+    return 0;
+}
+
 int lh_compositor_window_set_opacity(LhCompositor *c, uint32_t id,
                                      unsigned int opacity)
 {
@@ -620,6 +750,30 @@ int lh_compositor_window_set_opacity(LhCompositor *c, uint32_t id,
     return 0;
 }
 
+int lh_compositor_window_set_backdrop_blur(LhCompositor *c,
+                                           uint32_t id,
+                                           unsigned int radius)
+{
+    LhCompositorWindow *w = find_window(c, id, NULL);
+
+    if (!w) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (radius > LH_COMPOSITOR_MAX_BACKDROP_BLUR) {
+        errno = ERANGE;
+        return -1;
+    }
+    if (radius && ensure_blur_scratch(c) != 0)
+        return -1;
+    if (w->backdrop_blur_radius != radius) {
+        damage_window_bounds(c, w);
+        w->backdrop_blur_radius = (uint8_t)radius;
+        damage_window_bounds(c, w);
+    }
+    return 0;
+}
+
 int lh_compositor_window_set_pixel_format(LhCompositor *c, uint32_t id,
                                           uint32_t format)
 {
@@ -631,6 +785,10 @@ int lh_compositor_window_set_pixel_format(LhCompositor *c, uint32_t id,
     }
     if (format != LH_PIXEL_FORMAT_XRGB32 &&
         format != LH_PIXEL_FORMAT_ARGB32) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (w->backdrop_blur_radius && format != LH_PIXEL_FORMAT_XRGB32) {
         errno = EINVAL;
         return -1;
     }
@@ -1093,6 +1251,77 @@ done:
             goto decoration_fail;
         lh_compositor_destroy(&c);
     }
+    {
+        uint32_t base_id, glass_id;
+        LhSurface *base_surface, *glass_surface;
+        LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
+        int full = 0;
+
+        if (lh_compositor_init(&c, 5, 5, UINT32_C(0x00000000)) != 0)
+            return 1;
+        if (lh_compositor_window_create(&c, 0, 0, 5, 5, &base_id) != 0)
+            goto blur_fail;
+        base_surface = lh_compositor_window_surface(&c, base_id);
+        if (!base_surface ||
+            lh_surface_fill(base_surface, (LhRect){0, 0, 5, 5},
+                            UINT32_C(0x00000000)) != 0 ||
+            lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
+                            UINT32_C(0x00ffffff)) != 0 ||
+            lh_compositor_window_damage(&c, base_id,
+                                        (LhRect){0, 0, 5, 5}) != 0 ||
+            lh_compositor_compose(&c) != 1)
+            goto blur_fail;
+
+        if (lh_compositor_window_create(&c, 1, 1, 3, 3, &glass_id) != 0)
+            goto blur_fail;
+        glass_surface = lh_compositor_window_surface(&c, glass_id);
+        if (!glass_surface ||
+            lh_surface_fill(glass_surface, (LhRect){0, 0, 3, 3},
+                            UINT32_C(0x000000ff)) != 0 ||
+            lh_compositor_window_set_opacity(&c, glass_id, 128) != 0 ||
+            lh_compositor_window_set_backdrop_blur(&c, glass_id, 1) != 0)
+            goto blur_fail;
+        errno = 0;
+        if (lh_compositor_window_set_pixel_format(
+                &c, glass_id, LH_PIXEL_FORMAT_ARGB32) != -1 ||
+            errno != EINVAL)
+            goto blur_fail;
+        errno = 0;
+        if (lh_compositor_window_set_backdrop_blur(
+                &c, glass_id, LH_COMPOSITOR_MAX_BACKDROP_BLUR + 1u) != -1 ||
+            errno != ERANGE)
+            goto blur_fail;
+        if (lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || damage[0].x != 0 || damage[0].y != 0 ||
+            damage[0].width != 5 || damage[0].height != 5 ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e))
+            goto blur_fail;
+
+        if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
+                            UINT32_C(0x00000000)) != 0 ||
+            lh_compositor_window_damage(&c, base_id,
+                                        (LhRect){2, 2, 1, 1}) != 0 ||
+            !c.full_damage ||
+            lh_compositor_compose_damage(&c, damage,
+                LH_COMPOSITOR_MAX_DAMAGE, &full) != 1 ||
+            !full || c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
+            goto blur_fail;
+
+        if (lh_compositor_window_set_backdrop_blur(&c, glass_id, 0) != 0 ||
+            lh_compositor_compose(&c) != 1 ||
+            c.output.pixels[2 * 5 + 2] != UINT32_C(0x00000080))
+            goto blur_fail;
+        lh_compositor_destroy(&c);
+    }
+    goto blur_test_done;
+
+blur_fail:
+    lh_compositor_destroy(&c);
+    return 1;
+
+blur_test_done:
+    ;
     return 0;
 
 decoration_fail:
