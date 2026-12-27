@@ -98,14 +98,15 @@ int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit
   if(d->pending_size){
    size_t need=sizeof(struct input_event)-d->pending_size,take=left<need?left:need;
    memcpy(d->pending+d->pending_size,p,take);d->pending_size+=take;p+=take;left-=take;
-   if(d->pending_size<sizeof(struct input_event))continue;
+   if (d->pending_size < sizeof(struct input_event))
+    continue;
    struct input_event raw;memcpy(&raw,d->pending,sizeof(raw));d->pending_size=0;
    if (lh_input_decode(&d->decoder, &raw, emit, ctx) != 0)
     return -1;
    records++;
    continue;
   }
-  if(left>=sizeof(struct input_event)){
+  if (left >= sizeof(struct input_event)) {
    struct input_event raw;memcpy(&raw,p,sizeof(raw));p+=sizeof(raw);left-=sizeof(raw);
    if (lh_input_decode(&d->decoder, &raw, emit, ctx) != 0)
     return -1;
