@@ -56,6 +56,23 @@ static int client_queue_packet(LhProtocolClient *client,
         return -1;
     }
     if (client->output_count == LH_PROTOCOL_OUTPUT_QUEUE) {
+        if (message->type == LH_PROTOCOL_EVENT &&
+            (message->event_kind == LH_INPUT_POINTER_REL ||
+             message->event_kind == LH_INPUT_POINTER_ABS)) {
+            size_t last = (client->output_head + client->output_count - 1) %
+                          LH_PROTOCOL_OUTPUT_QUEUE;
+            LhProtocolMessage *pending = &client->output[last];
+            if (pending->type == LH_PROTOCOL_EVENT &&
+                pending->event_kind == message->event_kind &&
+                pending->event_code == message->event_code &&
+                pending->window_id == message->window_id) {
+                pending->event_value += message->event_value;
+                pending->event_time_us = message->event_time_us;
+                pending->pointer_x = message->pointer_x;
+                pending->pointer_y = message->pointer_y;
+                return 0;
+            }
+        }
         errno = ENOBUFS;
         return -1;
     }
@@ -68,7 +85,11 @@ static int client_queue_packet(LhProtocolClient *client,
 
 static int client_flush_output(LhProtocolClient *client)
 {
-    while (client && client->output_count) {
+    if (!client || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    while (client->output_count) {
         const LhProtocolMessage *message =
             &client->output[client->output_head];
         ssize_t sent;
