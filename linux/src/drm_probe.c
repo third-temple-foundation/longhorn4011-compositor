@@ -1810,20 +1810,37 @@ int lh_drm_desktop_input_self_test(void)
         if (desktop_input_event(&key, &input) != 0 ||
             protocol.clients[0].output_count != 2)
             goto done;
+        {
+            LhInputEvent dropped;
+            memset(&dropped, 0, sizeof(dropped));
+            dropped.kind = LH_INPUT_SYN_DROPPED;
+            dropped.code = SYN_DROPPED;
+            aggregate_devices[0].decoder.dropped = 1;
+            if (desktop_input_event(&dropped, &input) != 0 ||
+                input.key_targets[KEY_B] != app_id ||
+                protocol.clients[0].output_count != 3 ||
+                protocol.clients[0].output[2].event_kind !=
+                    LH_INPUT_SYN_DROPPED)
+                goto done;
+        }
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
         desktop_test_set_device_key(&aggregate_devices[0], KEY_B, 0);
         key.value = 0;
         if (desktop_input_event(&key, &input) != 0 ||
             input.key_targets[KEY_B] != app_id ||
-            protocol.clients[0].output_count != 2)
+            protocol.clients[0].output_count != 0)
             goto done;
         desktop_test_set_device_key(&aggregate_devices[1], KEY_B, 0);
         if (desktop_input_event(&key, &input) != 0 ||
             input.key_targets[KEY_B] != 0 ||
-            protocol.clients[0].output_count != 3 ||
-            protocol.clients[0].output[2].event_kind != LH_INPUT_KEY ||
-            protocol.clients[0].output[2].event_code != KEY_B ||
-            protocol.clients[0].output[2].event_value != 0)
+            protocol.clients[0].output_count != 1 ||
+            protocol.clients[0].output[0].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[0].event_code != KEY_B ||
+            protocol.clients[0].output[0].event_value != 0)
             goto done;
+        desktop_test_set_device_key(&aggregate_devices[0], KEY_B, 0);
+        aggregate_devices[0].decoder.dropped = 0;
     }
 
     protocol.clients[0].output_head = 0;
@@ -1847,21 +1864,38 @@ int lh_drm_desktop_input_self_test(void)
         if (desktop_input_event(&multi_button, &input) != 0 ||
             protocol.clients[0].output_count != 1)
             goto done;
+        {
+            LhInputEvent dropped;
+            memset(&dropped, 0, sizeof(dropped));
+            dropped.kind = LH_INPUT_SYN_DROPPED;
+            dropped.code = SYN_DROPPED;
+            aggregate_devices[0].decoder.dropped = 1;
+            if (desktop_input_event(&dropped, &input) != 0 ||
+                input.pointer_button_targets[BTN_LEFT] != app_id ||
+                protocol.clients[0].output_count != 2 ||
+                protocol.clients[0].output[1].event_kind !=
+                    LH_INPUT_SYN_DROPPED)
+                goto done;
+        }
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
         desktop_test_set_device_key(&aggregate_devices[0], BTN_LEFT, 0);
         multi_button.value = 0;
         if (desktop_input_event(&multi_button, &input) != 0 ||
             input.pointer_button_targets[BTN_LEFT] != app_id ||
-            protocol.clients[0].output_count != 1)
+            protocol.clients[0].output_count != 0)
             goto done;
         desktop_test_set_device_key(&aggregate_devices[1], BTN_LEFT, 0);
         if (desktop_input_event(&multi_button, &input) != 0 ||
             input.pointer_button_targets[BTN_LEFT] != 0 ||
-            protocol.clients[0].output_count != 2 ||
-            protocol.clients[0].output[1].event_kind !=
+            protocol.clients[0].output_count != 1 ||
+            protocol.clients[0].output[0].event_kind !=
                 LH_INPUT_POINTER_BUTTON ||
-            protocol.clients[0].output[1].event_code != BTN_LEFT ||
-            protocol.clients[0].output[1].event_value != 0)
+            protocol.clients[0].output[0].event_code != BTN_LEFT ||
+            protocol.clients[0].output[0].event_value != 0)
             goto done;
+        desktop_test_set_device_key(&aggregate_devices[0], BTN_LEFT, 0);
+        aggregate_devices[0].decoder.dropped = 0;
     }
     input.devices = NULL;
     input.device_count = 0;
