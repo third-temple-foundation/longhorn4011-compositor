@@ -21,6 +21,88 @@ static void client_init(LhProtocolClient *client)
     client->memfd = -1;
 }
 
+int lh_protocol_queue_self_test(void)
+{
+    LhProtocolClient client;
+    LhProtocolMessage message;
+    int pair[2];
+    size_t i;
+
+    memset(&client, 0, sizeof(client));
+    client.fd = -1;
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK |
+                   SOCK_CLOEXEC, 0, pair) != 0)
+        return 1;
+    client.fd = pair[0];
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = 7;
+
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE; ++i) {
+        message.event_kind = LH_INPUT_KEY;
+        message.event_code = (uint32_t)i;
+        if (client_queue_packet(&client, &message) != 0)
+            goto fail;
+    }
+    errno = 0;
+    if (client_queue_packet(&client, &message) == 0 || errno != ENOBUFS)
+        goto fail;
+
+    message.event_kind = LH_INPUT_POINTER_REL;
+    message.event_code = REL_X;
+    message.event_value = 5;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output_count != LH_PROTOCOL_OUTPUT_QUEUE)
+        goto fail;
+
+    message.event_kind = LH_INPUT_KEY;
+    message.event_code = KEY_ENTER;
+    errno = 0;
+    if (client_queue_packet(&client, &message) == 0 || errno != ENOBUFS)
+        goto fail;
+
+    client.output_head = 0;
+    client.output_count = 0;
+    message.event_kind = LH_INPUT_POINTER_REL;
+    message.event_code = REL_X;
+    message.event_value = INT32_MAX;
+    for (i = 0; i < LH_PROTOCOL_OUTPUT_QUEUE; ++i) {
+        if (client_queue_packet(&client, &message) != 0)
+            goto fail;
+    }
+    if (client_queue_packet(&client, &message) != 0 ||
+        client.output[client.output_head].event_value != INT32_MAX)
+        goto fail;
+
+    client.output_head = 0;
+    client.output_count = 0;
+    message.type = LH_PROTOCOL_MOVE;
+    message.window_id = 7;
+    if (client_queue_packet(&client, &message) != 0 ||
+        client_flush_output(&client) != 0 ||
+        client.output_count != 0)
+        goto fail;
+    {
+        LhProtocolMessage received;
+        ssize_t count = recv(pair[1], &received, sizeof(received), 0);
+        if (count != (ssize_t)sizeof(received) ||
+            received.type != LH_PROTOCOL_MOVE ||
+            received.window_id != 7)
+            goto fail;
+    }
+
+    close(pair[0]);
+    close(pair[1]);
+    return 0;
+
+fail:
+    close(pair[0]);
+    close(pair[1]);
+    return 1;
+}
+
 static void client_release(LhProtocolClient *client,
                            LhCompositor *compositor, int close_socket)
 {
