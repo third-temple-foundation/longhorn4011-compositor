@@ -56,7 +56,11 @@ int lh_input_discover(LhInputDevice *d,size_t cap){
  dir=opendir("/dev/input");if(!dir)return -1;
  while((ent=readdir(dir))!=NULL&&count<cap){
   char path[LH_INPUT_PATH_SIZE];const char *s;int valid=1;
-  if(strncmp(ent->d_name,"event",5)!=0)continue;s=ent->d_name+5;if(!*s)continue;
+  if (strncmp(ent->d_name, "event", 5) != 0)
+   continue;
+  s = ent->d_name + 5;
+  if (!*s)
+   continue;
   for(const char *p=s;*p;p++)if(*p<'0'||*p>'9'){valid=0;break;}
   if(!valid||snprintf(path,sizeof(path),"/dev/input/%s",ent->d_name)>=(int)sizeof(path))continue;
   if(open_classified(&d[count],path)==0)count++;
@@ -73,7 +77,10 @@ int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit
    memcpy(d->pending+d->pending_size,p,take);d->pending_size+=take;p+=take;left-=take;
    if(d->pending_size<sizeof(struct input_event))continue;
    struct input_event raw;memcpy(&raw,d->pending,sizeof(raw));d->pending_size=0;
-   if(lh_input_decode(&d->decoder,&raw,emit,ctx)!=0)return -1;records++;continue;
+   if (lh_input_decode(&d->decoder, &raw, emit, ctx) != 0)
+    return -1;
+   records++;
+   continue;
   }
   if(left>=sizeof(struct input_event)){
    struct input_event raw;memcpy(&raw,p,sizeof(raw));p+=sizeof(raw);left-=sizeof(raw);
@@ -87,14 +94,23 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  struct pollfd fds[LH_INPUT_MAX_DEVICES];size_t map[LH_INPUT_MAX_DEVICES];nfds_t n=0;int ready,total=0;
  if(!d||count>LH_INPUT_MAX_DEVICES||timeout< -1||!emit){errno=EINVAL;return -1;}
  for(size_t i=0;i<count;i++)if(d[i].fd>=0){fds[n]=(struct pollfd){.fd=d[i].fd,.events=POLLIN};map[n++]=i;}
- if(!n)return 0;do{ready=poll(fds,n,timeout);}while(ready<0&&errno==EINTR);if(ready<=0)return ready;
+ if (!n)
+  return 0;
+ do {
+  ready = poll(fds, n, timeout);
+ } while (ready < 0 && errno == EINTR);
+ if (ready <= 0)
+  return ready;
  for(nfds_t i=0;i<n;i++){
   LhInputDevice *dev=&d[map[i]];
   if(fds[i].revents&POLLIN)for(;;){
    unsigned char buf[4096];ssize_t got=read(dev->fd,buf,sizeof(buf));
    if(got>0){int rc=lh_input_feed(dev,buf,(size_t)got,emit,ctx);if(rc<0)return -1;total+=rc;continue;}
    if(got==0){close(dev->fd);dev->fd=-1;break;}
-   if(errno==EINTR)continue;if(errno==EAGAIN||errno==EWOULDBLOCK)break;
+   if (errno == EINTR)
+    continue;
+   if (errno == EAGAIN || errno == EWOULDBLOCK)
+    break;
    close(dev->fd);dev->fd=-1;break;
   }
   if(dev->fd>=0&&(fds[i].revents&(POLLERR|POLLHUP|POLLNVAL))){close(dev->fd);dev->fd=-1;dev->pending_size=0;}
