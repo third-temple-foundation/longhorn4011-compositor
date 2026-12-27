@@ -397,29 +397,49 @@ static void blur_backdrop_region(LhCompositor *c,
         }
     }
 
-    for (y = top; y < bottom; ++y) {
+    {
         int64_t x;
-        int64_t y0 = y - (int64_t)radius;
-        int64_t y1 = y + (int64_t)radius;
 
-        if (y0 < copy_top) y0 = copy_top;
-        if (y1 >= copy_bottom) y1 = copy_bottom - 1;
+        /*
+         * Snapshot one horizontal intermediate column before writing its
+         * final pixels. In-place vertical filtering would feed already-
+         * blurred rows into subsequent rows.
+         */
         for (x = left; x < right; ++x) {
-            uint64_t red = 0, green = 0, blue = 0;
-            uint32_t samples = (uint32_t)(y1 - y0 + 1);
-            int64_t sy;
+            size_t line_count = (size_t)(copy_bottom - copy_top);
+            size_t row;
 
-            for (sy = y0; sy <= y1; ++sy) {
-                uint32_t pixel = c->output.pixels[
-                    (size_t)sy * c->output.stride + (size_t)x];
-                red += (pixel >> 16) & 0xffu;
-                green += (pixel >> 8) & 0xffu;
-                blue += pixel & 0xffu;
+            if (!c->blur_line || line_count > c->blur_line_pixels)
+                return;
+            for (row = 0; row < line_count; ++row) {
+                size_t offset = ((size_t)copy_top + row) *
+                                c->output.stride + (size_t)x;
+                c->blur_line[row] = c->output.pixels[offset];
             }
-            c->output.pixels[(size_t)y * c->output.stride + (size_t)x] =
-                ((uint32_t)(red / samples) << 16) |
-                ((uint32_t)(green / samples) << 8) |
-                (uint32_t)(blue / samples);
+
+            for (y = top; y < bottom; ++y) {
+                int64_t y0 = y - (int64_t)radius;
+                int64_t y1 = y + (int64_t)radius;
+                uint64_t red = 0, green = 0, blue = 0;
+                uint32_t samples;
+                int64_t sy;
+
+                if (y0 < copy_top) y0 = copy_top;
+                if (y1 >= copy_bottom) y1 = copy_bottom - 1;
+                samples = (uint32_t)(y1 - y0 + 1);
+                for (sy = y0; sy <= y1; ++sy) {
+                    uint32_t pixel =
+                        c->blur_line[(size_t)(sy - copy_top)];
+                    red += (pixel >> 16) & 0xffu;
+                    green += (pixel >> 8) & 0xffu;
+                    blue += pixel & 0xffu;
+                }
+                c->output.pixels[(size_t)y * c->output.stride +
+                                 (size_t)x] =
+                    ((uint32_t)(red / samples) << 16) |
+                    ((uint32_t)(green / samples) << 8) |
+                    (uint32_t)(blue / samples);
+            }
         }
     }
 
@@ -543,6 +563,7 @@ void lh_compositor_destroy(LhCompositor *c)
         lh_surface_destroy(&c->windows[i].surface);
     lh_surface_destroy(&c->output);
     free(c->blur_scratch);
+    free(c->blur_line);
     memset(c, 0, sizeof(*c));
 }
 
@@ -742,26 +763,36 @@ int lh_compositor_window_set_title(LhCompositor *c, uint32_t id,
 static int ensure_blur_scratch(LhCompositor *c)
 {
     size_t pixels;
+    size_t line_pixels;
 
     if (!c || !c->output.pixels) {
         errno = EINVAL;
         return -1;
     }
-    if (c->blur_scratch)
-        return 0;
     if ((size_t)c->output.stride > SIZE_MAX / c->output.height) {
         errno = EOVERFLOW;
         return -1;
     }
     pixels = (size_t)c->output.stride * c->output.height;
-    if (pixels > SIZE_MAX / sizeof(uint32_t)) {
+    line_pixels = c->output.width > c->output.height
+        ? c->output.width : c->output.height;
+    if (pixels > SIZE_MAX / sizeof(uint32_t) ||
+        line_pixels > SIZE_MAX / sizeof(uint32_t)) {
         errno = EOVERFLOW;
         return -1;
     }
-    c->blur_scratch = malloc(pixels * sizeof(uint32_t));
-    if (!c->blur_scratch)
-        return -1;
-    c->blur_scratch_pixels = pixels;
+    if (!c->blur_scratch) {
+        c->blur_scratch = malloc(pixels * sizeof(uint32_t));
+        if (!c->blur_scratch)
+            return -1;
+        c->blur_scratch_pixels = pixels;
+    }
+    if (!c->blur_line) {
+        c->blur_line = malloc(line_pixels * sizeof(uint32_t));
+        if (!c->blur_line)
+            return -1;
+        c->blur_line_pixels = line_pixels;
+    }
     return 0;
 }
 
@@ -1338,26 +1369,8 @@ done:
             damage[0].width != 5 || damage[0].height != 5 ||
             c.output.pixels[1 * 5 + 1] != UINT32_C(0x000e0e8e) ||
             c.output.pixels[2 * 5 + 2] != UINT32_C(0x000e0e8e) ||
-            c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e)) {
-            int row;
-            fprintf(stderr,
-                "COMPOSITOR_BLUR_INITIAL full=%d damage=%d,%d,%u,%u pix=%08x scratch=%08x base=%08x\\n",
-                full, damage[0].x, damage[0].y, damage[0].width,
-                damage[0].height, c.output.pixels[2 * 5 + 2],
-                c.blur_scratch[2 * 5 + 2],
-                base_surface->pixels[2 * 5 + 2]);
-            for (row = 0; row < 5; ++row) {
-                int col;
-                fprintf(stderr, "BLUR_ROW_%d", row);
-                for (col = 0; col < 5; ++col)
-                    fprintf(stderr, " %08x/%08x/%08x",
-                        base_surface->pixels[row * 5 + col],
-                        c.blur_scratch[row * 5 + col],
-                        c.output.pixels[row * 5 + col]);
-                fputc('\n', stderr);
-            }
+            c.output.pixels[3 * 5 + 3] != UINT32_C(0x000e0e8e))
             goto blur_fail;
-        }
 
         blur_stage = 4;
         if (lh_surface_fill(base_surface, (LhRect){2, 2, 1, 1},
@@ -1394,9 +1407,7 @@ done:
     goto blur_test_done;
 
 blur_fail:
-    fprintf(stderr, "COMPOSITOR_BLUR_STAGE=%d PIX=%08x FULL=%u DAMAGE=%zu\\n",
-            blur_stage, c.output.pixels ? c.output.pixels[2 * c.output.stride + 2] : 0,
-            c.full_damage, c.damage_count);
+    fprintf(stderr, "COMPOSITOR_BLUR_STAGE=%d\n", blur_stage);
     lh_compositor_destroy(&c);
     return 1;
 

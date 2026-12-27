@@ -31,6 +31,8 @@ typedef struct LhCompositor {
     LhSurface output;
     uint32_t *blur_scratch;
     size_t blur_scratch_pixels;
+    uint32_t *blur_line;
+    size_t blur_line_pixels;
     uint32_t background;
     uint32_t background_bottom;
     unsigned int background_gradient;
