@@ -1036,8 +1036,17 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
 
-    (void)lh_compositor_compose(&compositor);
-    copy_compositor_to_scanout(&compositor, &display);
+    {
+        LhRect initial_damage = {
+            0, 0, compositor.output.width, compositor.output.height
+        };
+        (void)lh_compositor_compose(&compositor);
+        if (copy_compositor_to_scanout(&compositor, &display,
+                                       &initial_damage, 1) != 0) {
+            perror("initial compositor scanout copy");
+            goto done;
+        }
+    }
 
     if (g_stop_requested) {
         result = 0;
