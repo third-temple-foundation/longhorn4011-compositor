@@ -922,13 +922,15 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
     nfds_t i;
     int ready;
 
-    if (!server || !compositor || server->fd < 0)
+    if (!server || !compositor)
         return 0;
     for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
         LhProtocolClient *client = &server->clients[i];
         if (client->fd >= 0 && client->disconnect_pending)
             client_release(client, compositor, 1);
     }
+    if (server->fd < 0)
+        return 0;
     fds[count++] = (struct pollfd){.fd = server->fd, .events = POLLIN};
     for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
         if (server->clients[i].fd >= 0) {
@@ -1001,7 +1003,6 @@ int lh_protocol_overflow_self_test(void)
     LhCompositor compositor;
     LhProtocolServer server;
     uint32_t window_id = 0;
-    int control_pipe[2] = {-1, -1};
     int client_pair[2] = {-1, -1};
     int result = 1;
 
@@ -1012,13 +1013,9 @@ int lh_protocol_overflow_self_test(void)
     if (lh_compositor_window_create(&compositor, 2, 3, 8, 6,
                                     &window_id) != 0)
         goto done;
-    if (pipe(control_pipe) != 0 ||
-        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC,
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC,
                    0, client_pair) != 0)
         goto done;
-
-    server.fd = control_pipe[0];
-    control_pipe[0] = -1;
     server.clients[0].fd = client_pair[0];
     client_pair[0] = -1;
     server.clients[0].window_id = window_id;
@@ -1035,10 +1032,6 @@ int lh_protocol_overflow_self_test(void)
 done:
     lh_protocol_server_close(&server, &compositor);
     lh_compositor_destroy(&compositor);
-    if (control_pipe[0] >= 0)
-        close(control_pipe[0]);
-    if (control_pipe[1] >= 0)
-        close(control_pipe[1]);
     if (client_pair[0] >= 0)
         close(client_pair[0]);
     if (client_pair[1] >= 0)
