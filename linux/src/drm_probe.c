@@ -819,7 +819,7 @@ int lh_drm_compositor_run(const char *path)
             vt_state.v_active != (unsigned short)tty_number ||
             ioctl(tty_fd, VT_GETMODE, &old_vt_mode) != 0 ||
             ioctl(tty_fd, KDGETMODE, &old_kd_mode) != 0) {
-            fprintf(stderr, "run from the active /dev/ttyN virtual terminal\\n");
+            fprintf(stderr, "run from the active /dev/ttyN virtual terminal\n");
             goto done;
         }
     }
@@ -913,7 +913,7 @@ int lh_drm_compositor_run(const char *path)
     }
 
     if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
-        fprintf(stderr, "selected display mode is too small\\n");
+        fprintf(stderr, "selected display mode is too small\n");
         goto done;
     }
     display.crtc_id = pick.crtc_id;
@@ -965,7 +965,7 @@ int lh_drm_compositor_run(const char *path)
     }
     scene_ready = 1;
     if (lh_protocol_server_open(&protocol_server) != 0)
-        fprintf(stderr, "LOCAL_CLIENTS=DISABLED: %s\\n", strerror(errno));
+        fprintf(stderr, "LOCAL_CLIENTS=DISABLED: %s\n", strerror(errno));
 
     bar_height = pick.mode.vdisplay < 40 ? pick.mode.vdisplay / 4u : 32u;
     if (bar_height == 0)
@@ -1204,7 +1204,7 @@ done:
     if (scene_ready)
         lh_compositor_destroy(&compositor);
     if (!vt_active && display.modeset_active) {
-        fprintf(stderr, "DISPLAY_RESTORE=DEFERRED_VT_INACTIVE\\n");
+        fprintf(stderr, "DISPLAY_RESTORE=DEFERRED_VT_INACTIVE\n");
         display.modeset_active = 0;
     }
     display_cleanup(&display);
