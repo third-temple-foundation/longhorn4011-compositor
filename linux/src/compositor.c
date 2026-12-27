@@ -1017,6 +1017,7 @@ int lh_compositor_self_test(void)
     uint32_t window_width, window_height;
     int result = 1;
     int stage = 0;
+    int blur_stage = 0;
 
     {
         LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
@@ -1292,7 +1293,6 @@ done:
         LhSurface *base_surface, *glass_surface;
         LhRect damage[LH_COMPOSITOR_MAX_DAMAGE];
         int full = 0;
-        int blur_stage = 0;
 
         if (lh_compositor_init(&c, 5, 5, UINT32_C(0x00000000)) != 0)
             return 1;
