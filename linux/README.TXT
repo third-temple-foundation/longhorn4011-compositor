@@ -111,7 +111,9 @@ BUILD AND TEST
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests, including protocol backpressure, client transport,
-damage snapshot and dirty-scanout bounds tests.
+damage snapshot, dirty-scanout bounds and overlapping surface blits.
+A second clean build runs the same suite under AddressSanitizer and
+UndefinedBehaviorSanitizer with leak detection enabled.
 
 LOCAL APPLICATION PROTOCOL
 --------------------------
@@ -227,7 +229,9 @@ VERIFICATION BOUNDARY
 ---------------------
 CI compiles with strict C11 warnings and runs software-only tests for
 protocol backpressure, client transport, damage bounds, evdev streams,
-compositor scenes and alternating double-buffer parity across frames.
+compositor scenes, overlapping blits and alternating double-buffer parity.
+The same test suite also runs under AddressSanitizer and
+UndefinedBehaviorSanitizer with leak detection enabled.
 CI has no physical DRM device and does not prove scanout, VT handoff,
 input hardware behavior, GPU operation or display recovery.
 A successful --run session on a real dedicated VT is required before
