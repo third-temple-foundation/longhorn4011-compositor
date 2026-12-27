@@ -21,6 +21,7 @@ static void protocol_test_child(void)
     LhClient client;
     uint32_t x, y;
     int seals;
+    LhProtocolEvent event;
 
     if (lh_client_connect(&client) != 0)
         _exit(10);
@@ -42,12 +43,19 @@ static void protocol_test_child(void)
     if (lh_client_present(&client,
                           (LhRect){0, 0, client.width, client.height}) != 0)
         _exit(14);
-    if (lh_client_move(&client, 4, 5) != 0)
+    if (lh_client_poll_event(&client, &event, 1000) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_FOCUS || event.value != 1)
         _exit(15);
+    if (lh_client_poll_event(&client, &event, 1000) != 1 ||
+        event.kind != LH_INPUT_KEY || event.code != KEY_A ||
+        event.value != 1 || event.time_us != 123)
+        _exit(16);
+    if (lh_client_move(&client, 4, 5) != 0)
+        _exit(17);
 
     child_pause();
     if (lh_client_window_destroy(&client) != 0)
-        _exit(16);
+        _exit(18);
     lh_client_close(&client);
     _exit(0);
 }
@@ -65,6 +73,7 @@ int lh_protocol_self_test(void)
     int saw_create = 0;
     int saw_present = 0;
     int saw_move = 0;
+    int sent_input = 0;
     int result = 1;
     unsigned int attempt;
 
@@ -111,8 +120,21 @@ int lh_protocol_self_test(void)
                 if (x == 4 && y == 5)
                     saw_move = 1;
             }
-            if (surface && surface->pixels[0] == UINT32_C(0x00123456))
+            if (surface && surface->pixels[0] == UINT32_C(0x00123456)) {
+                LhInputEvent event = {
+                    .kind = LH_INPUT_KEY,
+                    .code = KEY_A,
+                    .value = 1,
+                    .time_us = 123
+                };
                 saw_present = 1;
+                if (!sent_input) {
+                    if (lh_protocol_server_send_input(&server, &compositor,
+                                                      &event, 5, 6) != 0)
+                        goto done;
+                    sent_input = 1;
+                }
+            }
         }
         if (waitpid(child, &status, WNOHANG) == child) {
             child_done = 1;
@@ -135,7 +157,7 @@ int lh_protocol_self_test(void)
         (void)nanosleep(&delay, NULL);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
-        !saw_create || !saw_present || !saw_move ||
+        !saw_create || !saw_present || !saw_move || !sent_input ||
         compositor.window_count != 0)
         goto done;
     result = 0;
