@@ -723,8 +723,16 @@ int lh_drm_compositor_run(const char *path)
     struct sigaction old_usr2;
     struct sigaction old_int;
     struct sigaction old_term;
+    struct sigaction old_hup;
+    struct sigaction old_quit;
+    struct sigaction old_tstp;
+    struct sigaction old_pipe;
     int int_installed = 0;
     int term_installed = 0;
+    int hup_installed = 0;
+    int quit_installed = 0;
+    int tstp_installed = 0;
+    int pipe_installed = 0;
     int rc;
     int result = 1;
 
@@ -784,6 +792,17 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
     term_installed = 1;
+    if (sigaction(SIGHUP, &action, &old_hup) != 0 ||
+        sigaction(SIGQUIT, &action, &old_quit) != 0 ||
+        sigaction(SIGTSTP, &action, &old_tstp) != 0 ||
+        sigaction(SIGPIPE, &action, &old_pipe) != 0) {
+        perror("install terminal shutdown handlers");
+        goto done;
+    }
+    hup_installed = 1;
+    quit_installed = 1;
+    tstp_installed = 1;
+    pipe_installed = 1;
 
     vt_action.sa_handler = on_vt_release;
     sigemptyset(&vt_action.sa_mask);
@@ -1131,6 +1150,14 @@ done:
         (void)sigaction(SIGUSR2, &old_usr2, NULL);
     if (usr1_installed)
         (void)sigaction(SIGUSR1, &old_usr1, NULL);
+    if (pipe_installed)
+        (void)sigaction(SIGPIPE, &old_pipe, NULL);
+    if (tstp_installed)
+        (void)sigaction(SIGTSTP, &old_tstp, NULL);
+    if (quit_installed)
+        (void)sigaction(SIGQUIT, &old_quit, NULL);
+    if (hup_installed)
+        (void)sigaction(SIGHUP, &old_hup, NULL);
     if (term_installed)
         (void)sigaction(SIGTERM, &old_term, NULL);
     if (int_installed)
