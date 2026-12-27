@@ -1121,8 +1121,26 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
     uint32_t text_codepoint = 0;
 
     if (event->kind == LH_INPUT_SYN_DROPPED) {
+        unsigned int code;
+
         desktop_refresh_keyboard_state(input);
         input->drag_id = 0;
+        /*
+         * A lost evdev stream has no reliable future release event. Close
+         * every application button capture before discarding its owner.
+         */
+        for (code = 0; code <= KEY_MAX; ++code) {
+            uint32_t target = input->pointer_button_targets[code];
+            if (target) {
+                LhInputEvent release = *event;
+                release.kind = LH_INPUT_POINTER_BUTTON;
+                release.code = (uint16_t)code;
+                release.value = 0;
+                (void)lh_protocol_server_send_input_to_window(
+                    input->protocol, input->compositor, target, &release,
+                    input->pointer_x, input->pointer_y);
+            }
+        }
         memset(input->pointer_buttons_consumed, 0,
                sizeof(input->pointer_buttons_consumed));
         memset(input->pointer_button_targets, 0,
@@ -1578,20 +1596,61 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
 
+    /* A dropped device must release capture on the old client, not only focus. */
     button.code = BTN_LEFT;
+    button.value = 1;
+    input.pointer_x = 320;
+    input.pointer_y = 200;
+    if (desktop_input_event(&button, &input) != 0 ||
+        input.pointer_button_targets[BTN_LEFT] != app_id)
+        goto done;
+    if (lh_compositor_focus(&compositor, second_app_id) != 0 ||
+        lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    {
+        LhInputEvent dropped;
+        memset(&dropped, 0, sizeof(dropped));
+        dropped.kind = LH_INPUT_SYN_DROPPED;
+        dropped.code = SYN_DROPPED;
+        if (desktop_input_event(&dropped, &input) != 0 ||
+            input.pointer_button_targets[BTN_LEFT] != 0 ||
+            protocol.clients[0].output_count != 1 ||
+            protocol.clients[0].output[0].event_kind !=
+                LH_INPUT_POINTER_BUTTON ||
+            protocol.clients[0].output[0].event_code != BTN_LEFT ||
+            protocol.clients[0].output[0].event_value != 0 ||
+            protocol.clients[1].output_count != 1 ||
+            protocol.clients[1].output[0].event_kind !=
+                LH_INPUT_SYN_DROPPED)
+            goto done;
+    }
+    if (lh_compositor_focus(&compositor, app_id) != 0 ||
+        lh_protocol_server_sync_focus(&protocol, &compositor) != 0)
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+
+    button.code = BTN_LEFT;
+    button.value = 1;
     input.pointer_x = 465;
     input.pointer_y = 168;
     button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
-        protocol.clients[0].output_count != 5 ||
-        protocol.clients[0].output[4].event_kind != LH_PROTOCOL_EVENT_CLOSE ||
-        protocol.clients[0].output[4].event_value != 1)
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[0].output[0].event_kind != LH_PROTOCOL_EVENT_CLOSE ||
+        protocol.clients[0].output[0].event_value != 1)
         goto done;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         desktop_button_is_consumed(&input, BTN_LEFT) ||
-        protocol.clients[0].output_count != 5)
+        protocol.clients[0].output_count != 1)
         goto done;
 
     input.drag_id = app_id;
