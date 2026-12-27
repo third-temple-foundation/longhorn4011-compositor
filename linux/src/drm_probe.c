@@ -275,19 +275,20 @@ static void fill_test_pattern(uint32_t *pixels,
 
 int lh_drm_self_test(void)
 {
-    enum { WIDTH = 8, HEIGHT = 5, PITCH_PIXELS = 11, GUARD = 0xA5A5A5A5u };
+    enum { WIDTH = 8, HEIGHT = 5, PITCH_PIXELS = 11 };
+    const uint32_t guard = UINT32_C(0xA5A5A5A5);
     uint32_t storage[HEIGHT * PITCH_PIXELS];
     uint32_t y;
 
     for (y = 0; y < (uint32_t)(HEIGHT * PITCH_PIXELS); ++y)
-        storage[y] = GUARD;
+        storage[y] = guard;
 
     fill_test_pattern(storage, WIDTH, HEIGHT, PITCH_PIXELS * sizeof(uint32_t));
 
     for (y = 0; y < HEIGHT; ++y) {
         uint32_t x;
         for (x = WIDTH; x < PITCH_PIXELS; ++x) {
-            if (storage[y * PITCH_PIXELS + x] != GUARD)
+            if (storage[y * PITCH_PIXELS + x] != guard)
                 return 1;
         }
     }
