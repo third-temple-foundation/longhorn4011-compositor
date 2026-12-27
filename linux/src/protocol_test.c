@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -66,6 +68,7 @@ int lh_protocol_self_test(void)
     char *old_runtime = NULL;
     const char *old_value = getenv("XDG_RUNTIME_DIR");
     LhProtocolServer server;
+    LhProtocolServer duplicate;
     LhCompositor compositor;
     pid_t child = -1;
     int status = 0;
@@ -79,6 +82,7 @@ int lh_protocol_self_test(void)
 
     memset(&compositor, 0, sizeof(compositor));
     lh_protocol_server_init(&server);
+    lh_protocol_server_init(&duplicate);
     if (old_value) {
         old_runtime = strdup(old_value);
         if (!old_runtime)
@@ -93,6 +97,11 @@ int lh_protocol_self_test(void)
         goto done;
     if (lh_protocol_server_open(&server) != 0)
         goto done;
+    errno = 0;
+    if (lh_protocol_server_open(&duplicate) == 0 ||
+        errno != EADDRINUSE)
+        goto done;
+    lh_protocol_server_close(&duplicate, &compositor);
 
     child = fork();
     if (child < 0)
@@ -159,6 +168,31 @@ int lh_protocol_self_test(void)
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
         !saw_create || !saw_present || !saw_move || !sent_input ||
         compositor.window_count != 0)
+        goto done;
+
+    lh_protocol_server_close(&server, &compositor);
+    lh_protocol_server_init(&server);
+    {
+        struct sockaddr_un address;
+        int stale_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (stale_fd < 0)
+            goto done;
+        memset(&address, 0, sizeof(address));
+        address.sun_family = AF_UNIX;
+        if (snprintf(address.sun_path, sizeof(address.sun_path),
+                     "%s/longhorn4011.sock", runtime_dir) >=
+            (int)sizeof(address.sun_path)) {
+            close(stale_fd);
+            goto done;
+        }
+        if (bind(stale_fd, (struct sockaddr *)&address,
+                 sizeof(address)) != 0) {
+            close(stale_fd);
+            goto done;
+        }
+        close(stale_fd);
+    }
+    if (lh_protocol_server_open(&server) != 0)
         goto done;
     result = 0;
 
