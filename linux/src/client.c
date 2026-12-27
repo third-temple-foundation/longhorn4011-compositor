@@ -126,6 +126,11 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
         errno = EINVAL;
         return -1;
     }
+    if ((uint64_t)width >
+        LH_PROTOCOL_MAX_SURFACE_BYTES / sizeof(uint32_t) / height) {
+        errno = EFBIG;
+        return -1;
+    }
     bytes = (uint64_t)width * height * sizeof(uint32_t);
     if (bytes > LH_PROTOCOL_MAX_SURFACE_BYTES || bytes > SIZE_MAX) {
         errno = EFBIG;
