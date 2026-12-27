@@ -731,15 +731,20 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                                 input->compositor);
             return 0;
         }
-    } else if (event->kind == LH_INPUT_POINTER_REL) {
-        if (event->code == REL_X) {
-            int64_t next = (int64_t)input->pointer_x + event->value;
+    } else if (event->kind == LH_INPUT_POINTER_REL ||
+               event->kind == LH_INPUT_POINTER_ABS) {
+        if (event->code == REL_X || event->code == ABS_X) {
+            int64_t next = event->kind == LH_INPUT_POINTER_REL
+                ? (int64_t)input->pointer_x + event->value
+                : event->value;
             if (next < 0) next = 0;
             if (next >= input->compositor->output.width)
                 next = input->compositor->output.width - 1;
             input->pointer_x = (int32_t)next;
-        } else if (event->code == REL_Y) {
-            int64_t next = (int64_t)input->pointer_y + event->value;
+        } else if (event->code == REL_Y || event->code == ABS_Y) {
+            int64_t next = event->kind == LH_INPUT_POINTER_REL
+                ? (int64_t)input->pointer_y + event->value
+                : event->value;
             if (next < 0) next = 0;
             if (next >= input->compositor->output.height)
                 next = input->compositor->output.height - 1;
@@ -842,7 +847,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                             input->pointer_y);
         return 0;
     }
-    if (event->kind == LH_INPUT_POINTER_REL && input->drag_id)
+    if ((event->kind == LH_INPUT_POINTER_REL ||
+         event->kind == LH_INPUT_POINTER_ABS) && input->drag_id)
         return 0;
     (void)lh_protocol_server_send_input(input->protocol,
                                         input->compositor, event,
@@ -1186,6 +1192,12 @@ int lh_drm_compositor_run(const char *path)
         perror("evdev discovery");
         input_count = 0;
     }
+    if (lh_input_configure_pointer_bounds(input_devices,
+            (size_t)input_count, compositor.output.width,
+            compositor.output.height) != 0) {
+        perror("configure absolute pointer range");
+        goto done;
+    }
     input_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (input_watch_fd >= 0 &&
         inotify_add_watch(input_watch_fd, "/dev/input",
@@ -1313,6 +1325,12 @@ int lh_drm_compositor_run(const char *path)
                                                 LH_INPUT_MAX_DEVICES);
                 if (input_count < 0) {
                     perror("rescan evdev devices");
+                    input_count = 0;
+                } else if (lh_input_configure_pointer_bounds(
+                               input_devices, (size_t)input_count,
+                               compositor.output.width,
+                               compositor.output.height) != 0) {
+                    perror("configure reconnected pointer range");
                     input_count = 0;
                 }
             }

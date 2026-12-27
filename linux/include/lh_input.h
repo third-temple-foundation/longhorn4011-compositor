@@ -22,6 +22,9 @@ typedef struct LhInputDevice {
  LhInputDecoder decoder;
  unsigned char pending[sizeof(struct input_event)];
  size_t pending_size;
+ int32_t abs_min_x, abs_max_x, abs_min_y, abs_max_y;
+ uint32_t output_width, output_height;
+ unsigned int absolute_pointer;
 } LhInputDevice;
 typedef int (*LhInputEmit)(const LhInputEvent *, void *);
 void lh_input_decoder_init(LhInputDecoder *);
@@ -31,5 +34,7 @@ int lh_input_discover(LhInputDevice *, size_t);
 void lh_input_devices_close(LhInputDevice *, size_t);
 int lh_input_feed(LhInputDevice *, const void *, size_t, LhInputEmit, void *);
 int lh_input_poll(LhInputDevice *, size_t, int, LhInputEmit, void *);
+int lh_input_configure_pointer_bounds(LhInputDevice *, size_t,
+                                      uint32_t width, uint32_t height);
 int lh_input_self_test(void);
 #endif

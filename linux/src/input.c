@@ -20,6 +20,10 @@ static void key_state_set(LhInputDecoder *d,unsigned int code,int pressed){
  if(pressed)d->key_state[code/8]|=mask;
  else d->key_state[code/8]&=(uint8_t)~mask;
 }
+static void key_state_load(LhInputDecoder *d,const unsigned long *current){
+ for(unsigned int code=0;code<=KEY_MAX;code++)
+  key_state_set(d,code,bit(current,code));
+}
 int lh_input_decode(LhInputDecoder *d,const struct input_event *r,LhInputEmit emit,void *ctx){
  LhInputEvent e;
  if(!d||!r||!emit)return -1;
@@ -53,6 +57,8 @@ int lh_input_open_device(const char *path,char *name,size_t size){
 }
 static int open_classified(LhInputDevice *d,const char *path){
  unsigned long ev[WORDS(EV_MAX)],key[WORDS(KEY_MAX)],rel[WORDS(REL_MAX)],abs[WORDS(ABS_MAX)];
+ struct input_absinfo abs_x, abs_y;
+ int relative_pointer, absolute_pointer = 0;
  int fd;memset(d,0,sizeof(*d));d->fd=-1;
  fd=lh_input_open_device(path,d->name,sizeof(d->name));if(fd<0)return -1;
  memset(ev,0,sizeof(ev));memset(key,0,sizeof(key));memset(rel,0,sizeof(rel));memset(abs,0,sizeof(abs));
@@ -60,12 +66,30 @@ static int open_classified(LhInputDevice *d,const char *path){
  if(bit(ev,EV_KEY)&&ioctl(fd,EVIOCGBIT(EV_KEY,sizeof(key)),key)<0)goto fail;
  if(bit(ev,EV_REL)&&ioctl(fd,EVIOCGBIT(EV_REL,sizeof(rel)),rel)<0)goto fail;
  if(bit(ev,EV_ABS)&&ioctl(fd,EVIOCGBIT(EV_ABS,sizeof(abs)),abs)<0)goto fail;
+ relative_pointer = bit(ev,EV_REL)&&bit(rel,REL_X)&&bit(rel,REL_Y);
+ if(bit(ev,EV_ABS)&&bit(abs,ABS_X)&&bit(abs,ABS_Y)&&
+    ioctl(fd,EVIOCGABS(ABS_X),&abs_x)==0&&
+    ioctl(fd,EVIOCGABS(ABS_Y),&abs_y)==0&&
+    abs_x.maximum>abs_x.minimum&&abs_y.maximum>abs_y.minimum)
+  absolute_pointer=1;
  d->keyboard=bit(ev,EV_KEY)&&bit(key,KEY_A)&&bit(key,KEY_Z)&&bit(key,KEY_ENTER);
- d->pointer=bit(ev,EV_KEY)&&bit(key,BTN_LEFT)&&
-  ((bit(ev,EV_REL)&&bit(rel,REL_X)&&bit(rel,REL_Y))||(bit(ev,EV_ABS)&&bit(abs,ABS_X)&&bit(abs,ABS_Y)));
+ d->pointer=bit(ev,EV_KEY)&&(bit(key,BTN_LEFT)||bit(key,BTN_TOUCH))&&
+            (relative_pointer||absolute_pointer);
  if(!d->keyboard&&!d->pointer){close(fd);errno=ENODEV;return -1;}
  if(snprintf(d->path,sizeof(d->path),"%s",path)>=(int)sizeof(d->path)){close(fd);errno=ENAMETOOLONG;return -1;}
- d->fd=fd;lh_input_decoder_init(&d->decoder);return 0;
+ d->fd=fd;
+ d->absolute_pointer=(unsigned int)absolute_pointer;
+ if(absolute_pointer){
+  d->abs_min_x=abs_x.minimum;d->abs_max_x=abs_x.maximum;
+  d->abs_min_y=abs_y.minimum;d->abs_max_y=abs_y.maximum;
+ }
+ lh_input_decoder_init(&d->decoder);
+ {
+  unsigned long current[WORDS(KEY_MAX)]={0};
+  if(ioctl(fd,EVIOCGKEY(sizeof(current)),current)==0)
+   key_state_load(&d->decoder,current);
+ }
+ return 0;
 fail:{int saved=errno;close(fd);errno=saved;}return -1;
 }
 int lh_input_discover(LhInputDevice *d,size_t cap){
@@ -90,6 +114,16 @@ void lh_input_devices_close(LhInputDevice *d,size_t count){
  if(!d)return;
  if(count>LH_INPUT_MAX_DEVICES)count=LH_INPUT_MAX_DEVICES;
  for(size_t i=0;i<count;i++)if(d[i].fd>=0){close(d[i].fd);d[i].fd=-1;}
+}
+int lh_input_configure_pointer_bounds(LhInputDevice *d,size_t count,
+                                      uint32_t width,uint32_t height){
+ if((!d&&count)||count>LH_INPUT_MAX_DEVICES||!width||!height||
+    width>INT32_MAX||height>INT32_MAX){errno=EINVAL;return -1;}
+ for(size_t i=0;i<count;i++){
+  d[i].output_width=width;
+  d[i].output_height=height;
+ }
+ return 0;
 }
 int lh_input_feed(LhInputDevice *d,const void *data,size_t size,LhInputEmit emit,void *ctx){
  const unsigned char *p=data;size_t left=size;int records=0;
@@ -163,6 +197,33 @@ static int resync_device_keys(LhInputDevice *d,LhInputEmit emit,void *ctx)
  return apply_key_state(&d->decoder,current,emit,ctx);
 }
 
+typedef struct LhInputDispatch {
+ LhInputDevice *device;
+ LhInputEmit emit;
+ void *context;
+} LhInputDispatch;
+static int emit_calibrated(const LhInputEvent *event,void *context){
+ LhInputDispatch *dispatch=context;
+ LhInputEvent mapped=*event;
+ LhInputDevice *device=dispatch->device;
+ if(mapped.kind==LH_INPUT_POINTER_BUTTON&&mapped.code==BTN_TOUCH)
+  mapped.code=BTN_LEFT;
+ if(mapped.kind==LH_INPUT_POINTER_ABS&&device->absolute_pointer){
+  int32_t minimum=0,maximum=0;
+  uint32_t extent=0;
+  if(mapped.code==ABS_X){minimum=device->abs_min_x;maximum=device->abs_max_x;extent=device->output_width;}
+  else if(mapped.code==ABS_Y){minimum=device->abs_min_y;maximum=device->abs_max_y;extent=device->output_height;}
+  if(extent&&maximum>minimum){
+   int64_t value=mapped.value;
+   int64_t range=(int64_t)maximum-minimum;
+   if(value<=minimum)mapped.value=0;
+   else if(value>=maximum)mapped.value=(int32_t)(extent-1);
+   else mapped.value=(int32_t)(((value-minimum)*(extent-1))/range);
+  }
+ }
+ return dispatch->emit(&mapped,dispatch->context);
+}
+
 int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx)
 {
  struct pollfd fds[LH_INPUT_MAX_DEVICES];
@@ -190,6 +251,7 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
 
  for (nfds_t i = 0; i < n; ++i) {
   LhInputDevice *dev = &d[map[i]];
+  LhInputDispatch dispatch = {dev, emit, ctx};
   int drained = 0;
   int failed = 0;
 
@@ -200,11 +262,12 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
     size_t request = budget < sizeof(buf) ? budget : sizeof(buf);
     ssize_t got = read(dev->fd, buf, request);
     if (got > 0) {
-     int rc = lh_input_feed(dev, buf, (size_t)got, emit, ctx);
+     int rc = lh_input_feed(dev, buf, (size_t)got,
+                            emit_calibrated, &dispatch);
      if (rc < 0)
       return -1;
      total += rc;
-     if (resync_device_keys(dev, emit, ctx) != 0) {
+     if (resync_device_keys(dev, emit_calibrated, &dispatch) != 0) {
       failed = 1;
       break;
      }
@@ -238,8 +301,18 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  return total;
 }
 
-typedef struct TestState{unsigned int count;LhInputEvent last;}TestState;
-static int test_emit(const LhInputEvent *e,void *ctx){TestState *s=ctx;s->count++;s->last=*e;return 0;}
+typedef struct TestState {
+ unsigned int count;
+ LhInputEvent last;
+ LhInputEvent history[16];
+} TestState;
+static int test_emit(const LhInputEvent *e,void *ctx){
+ TestState *s=ctx;
+ if(s->count<16)s->history[s->count]=*e;
+ s->count++;
+ s->last=*e;
+ return 0;
+}
 int lh_input_self_test(void){
  LhInputDevice d;
  TestState s = {0};
@@ -330,6 +403,43 @@ int lh_input_self_test(void){
  close(pipefd[1]);
  if (lh_input_poll(&d, 1, 100, test_emit, &s) != 0 ||
      d.fd != -1 || d.pending_size != 0 || s.count != 7)
+  return 1;
+
+ if(pipe(pipefd)!=0)
+  return 1;
+ memset(&d,0,sizeof(d));
+ d.fd=pipefd[0];
+ d.pointer=1;
+ d.absolute_pointer=1;
+ d.abs_min_x=100;d.abs_max_x=1100;
+ d.abs_min_y=200;d.abs_max_y=1200;
+ if(lh_input_configure_pointer_bounds(&d,1,101,51)!=0)
+  return 1;
+ errno=0;
+ if(lh_input_configure_pointer_bounds(&d,1,0,51)!=-1||errno!=EINVAL)
+  return 1;
+ lh_input_decoder_init(&d.decoder);
+ memset(&r,0,sizeof(r));
+ r.type=EV_ABS;r.code=ABS_X;r.value=600;
+ if(write(pipefd[1],&r,sizeof(r))!=(ssize_t)sizeof(r)){
+  close(pipefd[0]);close(pipefd[1]);return 1;
+ }
+ r.code=ABS_Y;r.value=1200;
+ if(write(pipefd[1],&r,sizeof(r))!=(ssize_t)sizeof(r)){
+  close(pipefd[0]);close(pipefd[1]);return 1;
+ }
+ r.type=EV_KEY;r.code=BTN_TOUCH;r.value=1;
+ if(write(pipefd[1],&r,sizeof(r))!=(ssize_t)sizeof(r)){
+  close(pipefd[0]);close(pipefd[1]);return 1;
+ }
+ close(pipefd[1]);
+ if(lh_input_poll(&d,1,100,test_emit,&s)!=3||
+    s.count!=10||s.history[7].kind!=LH_INPUT_POINTER_ABS||
+    s.history[7].code!=ABS_X||s.history[7].value!=50||
+    s.history[8].kind!=LH_INPUT_POINTER_ABS||
+    s.history[8].code!=ABS_Y||s.history[8].value!=50||
+    s.history[9].kind!=LH_INPUT_POINTER_BUTTON||
+    s.history[9].code!=BTN_LEFT||s.history[9].value!=1||d.fd!=-1)
   return 1;
  return 0;
 }

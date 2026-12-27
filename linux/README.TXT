@@ -42,19 +42,24 @@ Dumb buffers are CPU-renderable scanout allocations, not GPU acceleration.
 INPUT PATH
 ----------
 /dev/input/eventN -> capability filter -> poll() -> read()
--> partial-record assembly -> SYN_DROPPED key-state recovery -> normalized event
+-> partial-record assembly -> key-state baseline/recovery
+-> calibrated absolute pointer and normalized event
 
 - enumerate up to 32 event nodes at startup
 - monitor /dev/input with inotify and rescan on device changes
-- classify keyboard and relative/absolute pointer devices
+- classify keyboard, relative pointer and calibrated absolute pointer devices
 - retain hybrid keyboard/pointer devices
+- read ABS_X/ABS_Y calibration ranges with EVIOCGABS
+- map absolute axes to output pixel coordinates without floating point
+- map BTN_TOUCH to the compositor left-button action
 - nonblocking reads with poll-based dispatch
 - handle EINTR, EAGAIN, EOF and device removal
 - assemble records split across read boundaries
 - discard records until SYN_REPORT after SYN_DROPPED
+- seed the decoder key bitmap from EVIOCGKEY when each device is opened
 - resynchronize EV_KEY state through EVIOCGKEY after dropped frames
-- hotplug rescans device nodes; reconnect key state is not synthesized
-- relative pointer coordinates; absolute pointer calibration not implemented
+- hotplug rescans and reopens device nodes with a fresh key-state baseline
+- no synthetic key-down events are emitted for keys already held at open
 - each evdev fd is read with a bounded per-dispatch byte budget to limit starvation
 
 Inspect devices:
@@ -173,7 +178,6 @@ to the kernel.
 
 NOT IMPLEMENTED
 ---------------
-- absolute pointer calibration and reconnect key-state baseline
 - clipboard, text input and application lifecycle manager
 - alpha blending, blur and Plex glass effects
 - atomic KMS, page flipping, vblank scheduling and multi-output layout
@@ -182,10 +186,9 @@ NOT IMPLEMENTED
 
 NEXT
 ----
-1. Add absolute pointer calibration and key-state baseline on reconnect.
-2. Add more hotplug, VT handoff and real-device regression tests.
-3. Add atomic KMS page flipping and vblank scheduling.
-4. Add multiple outputs, clipboard, text input and full Plex glass presentation.
+1. Add more hotplug, VT handoff and real-device regression tests.
+2. Add atomic KMS page flipping and vblank scheduling.
+3. Add multiple outputs, clipboard, text input and full Plex glass presentation.
 
 VERIFICATION BOUNDARY
 ---------------------
