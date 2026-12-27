@@ -3,7 +3,8 @@ LONGHORN 4011 PLEX — LINUX NATIVE PORT
 
 STATUS
 ------
-PORT FOUNDATION ONLY. NOT A WORKING DESKTOP YET.
+DRM PROBE + LEGACY KMS DUMB-BUFFER MODESET TEST.
+NOT A DESKTOP COMPOSITOR YET.
 
 GOAL
 ----
@@ -27,50 +28,67 @@ z-order, damage tracking, input routing, shell and Plex presentation.
 It uses Linux kernel and hardware interfaces. It does not claim to
 replace the Linux kernel or ship its own GPU kernel driver.
 
-INITIAL DISPLAY PATH
+CURRENT DISPLAY PATH
 --------------------
-DRM/KMS -> dumb buffer -> mmap -> CPU software renderer -> scanout
+DRM/KMS -> dumb buffer -> mmap -> XRGB8888 software pattern -> scanout
 
-This is the first deterministic display path. It avoids a dependency
-on a display server and does not require GPU acceleration.
+The dumb buffer is a primitive CPU-renderable scanout allocation.
+It is not a GPU rendering API and is not hardware acceleration.
 
-INITIAL INPUT PATH
+FIRST DISPLAY TEST
 ------------------
-/dev/input/event* -> evdev -> internal input events
+Build:
+    make
 
-Input access requires an appropriate seat/session and device
-permissions. The first milestone runs from a real VT with DRM master
-ownership. Do not launch this over an active graphical desktop.
+Pure memory/pitch test:
+    make check
 
-FIRST MILESTONE
----------------
-1. Open a DRM device.
-2. Select a connected connector and compatible CRTC/encoder.
-3. Create a dumb buffer and map it.
-4. Set a modeset on the selected CRTC.
-5. Draw a known color pattern into the mapped buffer.
-6. Restore the previous display state and release resources.
+Inspect a DRM device without changing display state:
+    sudo ./build/lh-linux --probe /dev/dri/cardN
 
-The first implementation must preserve the previous DRM state and
-restore it on normal exit and handled signals. A hard power loss or
-kernel failure cannot be made recoverable by userspace cleanup.
+Explicitly take over one compatible connector for five seconds:
+    sudo ./build/lh-linux --modeset-test /dev/dri/cardN
+
+Choose a hold time from 1 to 60 seconds:
+    sudo ./build/lh-linux --modeset-test /dev/dri/cardN 5
+
+WARNING
+-------
+The modeset test changes the active display mode and scanout buffer.
+Run it only from a dedicated Linux virtual terminal after the display
+manager and graphical session have released DRM master ownership.
+Do not run it from an existing Wayland/X11 desktop.
+
+The test requires DRM master and DRM_CAP_DUMB_BUFFER. It refuses to
+modeset when the process is not DRM master. It saves the selected
+CRTC state and its currently routed connector IDs, then attempts to
+restore that state on normal exit, timeout, SIGINT or SIGTERM.
+
+SIGKILL, power loss, kernel failure, driver failure, and a VT/session
+switch that revokes DRM master can prevent userspace restoration.
+A failed restore is printed and scanout framebuffer removal is
+deliberately skipped; closing the DRM fd is left to kernel cleanup.
+
+CURRENT LIMITS
+--------------
+- one connector / one CRTC at a time
+- legacy KMS modeset API, not atomic modesetting
+- XRGB8888 dumb buffer
+- software test pattern only
+- no page flipping or vblank scheduling
+- no evdev input yet
+- no application surfaces or window management
+- no Plex shell yet
+- no GPU acceleration yet
 
 NEXT
 ----
-- input device discovery and evdev event parsing
-- software composition and damage rectangles
-- application surface protocol owned by this project
-- window management and focus
-- Plex window chrome, taskbar, Start menu and sidebar
-- hardware accelerated rendering after software correctness
-
-BUILD
------
-Requires Linux headers and libdrm development files.
-Run: make
-
-Run only from a dedicated virtual terminal, not from inside an
-existing Wayland/X11 session.
+1. Validate modeset/restore on a disposable Linux VT and real GPU.
+2. Add evdev discovery and input event normalization.
+3. Add the software compositor core and damage tracking.
+4. Define an application surface protocol owned by this project.
+5. Port Plex chrome, taskbar, Start menu, sidebar and wallpaper.
+6. Add a native accelerated renderer after the software path is correct.
 
 LICENSE / ASSETS
 ----------------
