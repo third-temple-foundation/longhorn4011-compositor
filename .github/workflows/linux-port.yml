@@ -1,0 +1,32 @@
+name: linux-port-build
+
+on:
+  push:
+    branches:
+      - linux-port
+    paths:
+      - "linux/**"
+      - ".github/workflows/linux-port.yml"
+  pull_request:
+    paths:
+      - "linux/**"
+      - ".github/workflows/linux-port.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install native DRM headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential pkg-config libdrm-dev
+
+      - name: Compile and run software self-test
+        run: make -C linux clean all check
