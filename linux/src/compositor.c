@@ -462,7 +462,9 @@ int lh_compositor_self_test(void)
         lh_compositor_cursor_move(&c, 6, 4) != 0 ||
         lh_compositor_compose(&c) < 1 ||
         c.output.pixels[1 * 8 + 1] != UINT32_C(0x00aa0000) ||
-        c.output.pixels[4 * 8 + 6] != UINT32_C(0x00000000))
+        c.output.pixels[4 * 8 + 6] != UINT32_C(0x00000000) ||
+        lh_compositor_cursor_set_visible(&c, 0) != 0 ||
+        lh_compositor_compose(&c) < 1)
         goto done;
 
     if (lh_compositor_window_move(&c, front_id, 6, 4) != 0 ||
