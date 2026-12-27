@@ -119,7 +119,8 @@ The protocol uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED checks,
 and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
 Server replies and input events use a fixed 32-packet per-client FIFO.
 POLLOUT drains queued packets; pointer motion may coalesce at a full queue.
-A full queue containing non-coalescible events disconnects that client.
+If a non-coalescible packet cannot be queued, the client is disconnected
+on the next dispatch pass so key/focus state cannot silently diverge.
 Client transactions use a monotonic five-second deadline and reject
 truncated packets or unexpected received file descriptors.
 
