@@ -646,6 +646,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 next = input->compositor->output.height - 1;
             input->pointer_y = (int32_t)next;
         }
+        (void)lh_compositor_cursor_move(input->compositor,
+                                        input->pointer_x, input->pointer_y);
     } else if (event->kind == LH_INPUT_POINTER_BUTTON &&
                event->code == BTN_LEFT && event->value == 1) {
         uint32_t id = lh_compositor_hit_test(input->compositor,
@@ -822,6 +824,14 @@ int lh_drm_compositor_run(const char *path)
         fprintf(stderr, "create initial desktop windows failed\n");
         goto done;
     }
+    input.compositor = &compositor;
+    input.primary_window = panel_id;
+    input.bar_window = bar_id;
+    input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
+    input.pointer_y = (int32_t)(pick.mode.vdisplay / 2u);
+    (void)lh_compositor_cursor_move(&compositor,
+                                    input.pointer_x, input.pointer_y);
+
     if (lh_surface_fill(lh_compositor_window_surface(&compositor, bar_id),
                         (LhRect){0, 0, pick.mode.hdisplay, bar_height},
                         UINT32_C(0x002d4963)) != 0 ||
@@ -865,11 +875,6 @@ int lh_drm_compositor_run(const char *path)
     }
     display.modeset_active = 1;
 
-    input.compositor = &compositor;
-    input.primary_window = panel_id;
-    input.bar_window = bar_id;
-    input.pointer_x = (int32_t)(pick.mode.hdisplay / 2u);
-    input.pointer_y = (int32_t)(pick.mode.vdisplay / 2u);
     input_count = lh_input_discover(input_devices, LH_INPUT_MAX_DEVICES);
     if (input_count < 0) {
         perror("evdev discovery");
