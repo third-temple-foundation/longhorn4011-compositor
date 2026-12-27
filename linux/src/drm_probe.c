@@ -731,6 +731,9 @@ int lh_drm_compositor_run(const char *path)
     memset(&compositor, 0, sizeof(compositor));
     memset(&input, 0, sizeof(input));
     memset(&action, 0, sizeof(action));
+    memset(&vt_action, 0, sizeof(vt_action));
+    memset(&old_vt_mode, 0, sizeof(old_vt_mode));
+    memset(&process_vt_mode, 0, sizeof(process_vt_mode));
     display.fd = -1;
     display.map = MAP_FAILED;
 
@@ -831,6 +834,10 @@ int lh_drm_compositor_run(const char *path)
         goto done;
     }
 
+    if (pick.mode.hdisplay < 2 || pick.mode.vdisplay < 2) {
+        fprintf(stderr, "selected display mode is too small\\n");
+        goto done;
+    }
     display.crtc_id = pick.crtc_id;
     display.connector_id = pick.connector_id;
     display.old_crtc = drmModeGetCrtc(display.fd, display.crtc_id);
@@ -1052,10 +1059,10 @@ done:
         display.modeset_active = 0;
     }
     display_cleanup(&display);
-    if (kd_changed)
-        (void)ioctl(tty_fd, KDSETMODE, old_kd_mode);
-    if (vt_ready)
-        (void)ioctl(tty_fd, VT_SETMODE, &old_vt_mode);
+    if (kd_changed && ioctl(tty_fd, KDSETMODE, old_kd_mode) != 0)
+        perror("restore KD mode");
+    if (vt_ready && ioctl(tty_fd, VT_SETMODE, &old_vt_mode) != 0)
+        perror("restore VT mode");
     if (usr2_installed)
         (void)sigaction(SIGUSR2, &old_usr2, NULL);
     if (usr1_installed)
