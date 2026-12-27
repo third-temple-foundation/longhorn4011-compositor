@@ -46,22 +46,62 @@ void lh_protocol_server_init(LhProtocolServer *server)
         client_init(&server->clients[i]);
 }
 
-static int send_reply(int fd, const LhProtocolMessage *request,
+static int client_queue_packet(LhProtocolClient *client,
+                                const LhProtocolMessage *message)
+{
+    size_t index;
+
+    if (!client || !message || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if (client->output_count == LH_PROTOCOL_OUTPUT_QUEUE) {
+        errno = ENOBUFS;
+        return -1;
+    }
+    index = (client->output_head + client->output_count) %
+            LH_PROTOCOL_OUTPUT_QUEUE;
+    client->output[index] = *message;
+    ++client->output_count;
+    return 0;
+}
+
+static int client_flush_output(LhProtocolClient *client)
+{
+    while (client && client->output_count) {
+        const LhProtocolMessage *message =
+            &client->output[client->output_head];
+        ssize_t sent;
+
+        do {
+            sent = send(client->fd, message, sizeof(*message),
+                        MSG_DONTWAIT | MSG_NOSIGNAL);
+        } while (sent < 0 && errno == EINTR);
+        if (sent < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                return 0;
+            return -1;
+        }
+        if (sent != (ssize_t)sizeof(*message)) {
+            errno = EIO;
+            return -1;
+        }
+        client->output_head = (client->output_head + 1) %
+                              LH_PROTOCOL_OUTPUT_QUEUE;
+        --client->output_count;
+    }
+    return 0;
+}
+
+static int send_reply(LhProtocolClient *client,
+                      const LhProtocolMessage *request,
                       int status, uint32_t window_id)
 {
     LhProtocolMessage reply = *request;
-    ssize_t sent;
 
     reply.status = status;
     reply.window_id = window_id;
-    do {
-        sent = send(fd, &reply, sizeof(reply), MSG_DONTWAIT | MSG_NOSIGNAL);
-    } while (sent < 0 && errno == EINTR);
-    if (sent == (ssize_t)sizeof(reply))
-        return 0;
-    if (sent >= 0)
-        errno = EIO;
-    return -1;
+    return client_queue_packet(client, &reply);
 }
 static int remove_stale_socket(const char *path)
 {
@@ -460,7 +500,7 @@ static int handle_client_message(LhProtocolClient *client,
         }
     }
 
-    if (send_reply(client->fd, &message, status, client->window_id) != 0)
+    if (send_reply(client, &message, status, client->window_id) != 0)
         return 1;
     return 0;
 }
@@ -488,8 +528,8 @@ static int send_window_event(LhProtocolServer *server,
 {
     LhProtocolClient *client = client_for_window(server, window_id);
     LhProtocolMessage message;
-    ssize_t sent;
 
+    (void)compositor;
     if (!client)
         return 0;
     memset(&message, 0, sizeof(message));
@@ -503,12 +543,7 @@ static int send_window_event(LhProtocolServer *server,
     message.event_time_us = time_us;
     message.pointer_x = pointer_x;
     message.pointer_y = pointer_y;
-    sent = send(client->fd, &message, sizeof(message),
-                MSG_DONTWAIT | MSG_NOSIGNAL);
-    if (sent == (ssize_t)sizeof(message))
-        return 0;
-    client_release(client, compositor, 1);
-    return -1;
+    return client_queue_packet(client, &message);
 }
 
 int lh_protocol_server_sync_focus(LhProtocolServer *server,
@@ -566,7 +601,8 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
         if (server->clients[i].fd >= 0) {
             fds[count] = (struct pollfd){
                 .fd = server->clients[i].fd,
-                .events = POLLIN
+                .events = (short)(POLLIN |
+                    (server->clients[i].output_count ? POLLOUT : 0))
             };
             map[count - 1] = i;
             ++count;
@@ -598,6 +634,10 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
             continue;
         if (fds[i].revents & POLLIN)
             close_client = handle_client_message(client, compositor);
+        if (!close_client && client->fd >= 0 &&
+            ((fds[i].revents & POLLOUT) || client->output_count) &&
+            client_flush_output(client) != 0)
+            close_client = 1;
         if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL))
             close_client = 1;
         if (close_client)
