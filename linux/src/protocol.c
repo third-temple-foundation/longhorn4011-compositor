@@ -21,6 +21,80 @@ static void client_init(LhProtocolClient *client)
     client->memfd = -1;
 }
 
+static int client_queue_packet(LhProtocolClient *client,
+                                const LhProtocolMessage *message)
+{
+    size_t index;
+
+    if (!client || !message || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if (client->output_count == LH_PROTOCOL_OUTPUT_QUEUE) {
+        if (message->type == LH_PROTOCOL_EVENT &&
+            (message->event_kind == LH_INPUT_POINTER_REL ||
+             message->event_kind == LH_INPUT_POINTER_ABS)) {
+            size_t last = (client->output_head + client->output_count - 1) %
+                          LH_PROTOCOL_OUTPUT_QUEUE;
+            LhProtocolMessage *pending = &client->output[last];
+            if (pending->type == LH_PROTOCOL_EVENT &&
+                pending->event_kind == message->event_kind &&
+                pending->event_code == message->event_code &&
+                pending->window_id == message->window_id) {
+                int64_t accumulated = (int64_t)pending->event_value +
+                                      message->event_value;
+                if (accumulated > INT32_MAX)
+                    accumulated = INT32_MAX;
+                if (accumulated < INT32_MIN)
+                    accumulated = INT32_MIN;
+                pending->event_value = (int32_t)accumulated;
+                pending->event_time_us = message->event_time_us;
+                pending->pointer_x = message->pointer_x;
+                pending->pointer_y = message->pointer_y;
+                return 0;
+            }
+        }
+        errno = ENOBUFS;
+        return -1;
+    }
+    index = (client->output_head + client->output_count) %
+            LH_PROTOCOL_OUTPUT_QUEUE;
+    client->output[index] = *message;
+    ++client->output_count;
+    return 0;
+}
+
+static int client_flush_output(LhProtocolClient *client)
+{
+    if (!client || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    while (client->output_count) {
+        const LhProtocolMessage *message =
+            &client->output[client->output_head];
+        ssize_t sent;
+
+        do {
+            sent = send(client->fd, message, sizeof(*message),
+                        MSG_DONTWAIT | MSG_NOSIGNAL);
+        } while (sent < 0 && errno == EINTR);
+        if (sent < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                return 0;
+            return -1;
+        }
+        if (sent != (ssize_t)sizeof(*message)) {
+            errno = EIO;
+            return -1;
+        }
+        client->output_head = (client->output_head + 1) %
+                              LH_PROTOCOL_OUTPUT_QUEUE;
+        --client->output_count;
+    }
+    return 0;
+}
+
 int lh_protocol_queue_self_test(void)
 {
     LhProtocolClient client;
@@ -127,80 +201,6 @@ void lh_protocol_server_init(LhProtocolServer *server)
     server->fd = -1;
     for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i)
         client_init(&server->clients[i]);
-}
-
-static int client_queue_packet(LhProtocolClient *client,
-                                const LhProtocolMessage *message)
-{
-    size_t index;
-
-    if (!client || !message || client->fd < 0) {
-        errno = ENOTCONN;
-        return -1;
-    }
-    if (client->output_count == LH_PROTOCOL_OUTPUT_QUEUE) {
-        if (message->type == LH_PROTOCOL_EVENT &&
-            (message->event_kind == LH_INPUT_POINTER_REL ||
-             message->event_kind == LH_INPUT_POINTER_ABS)) {
-            size_t last = (client->output_head + client->output_count - 1) %
-                          LH_PROTOCOL_OUTPUT_QUEUE;
-            LhProtocolMessage *pending = &client->output[last];
-            if (pending->type == LH_PROTOCOL_EVENT &&
-                pending->event_kind == message->event_kind &&
-                pending->event_code == message->event_code &&
-                pending->window_id == message->window_id) {
-                int64_t accumulated = (int64_t)pending->event_value +
-                                      message->event_value;
-                if (accumulated > INT32_MAX)
-                    accumulated = INT32_MAX;
-                if (accumulated < INT32_MIN)
-                    accumulated = INT32_MIN;
-                pending->event_value = (int32_t)accumulated;
-                pending->event_time_us = message->event_time_us;
-                pending->pointer_x = message->pointer_x;
-                pending->pointer_y = message->pointer_y;
-                return 0;
-            }
-        }
-        errno = ENOBUFS;
-        return -1;
-    }
-    index = (client->output_head + client->output_count) %
-            LH_PROTOCOL_OUTPUT_QUEUE;
-    client->output[index] = *message;
-    ++client->output_count;
-    return 0;
-}
-
-static int client_flush_output(LhProtocolClient *client)
-{
-    if (!client || client->fd < 0) {
-        errno = ENOTCONN;
-        return -1;
-    }
-    while (client->output_count) {
-        const LhProtocolMessage *message =
-            &client->output[client->output_head];
-        ssize_t sent;
-
-        do {
-            sent = send(client->fd, message, sizeof(*message),
-                        MSG_DONTWAIT | MSG_NOSIGNAL);
-        } while (sent < 0 && errno == EINTR);
-        if (sent < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-                return 0;
-            return -1;
-        }
-        if (sent != (ssize_t)sizeof(*message)) {
-            errno = EIO;
-            return -1;
-        }
-        client->output_head = (client->output_head + 1) %
-                              LH_PROTOCOL_OUTPUT_QUEUE;
-        --client->output_count;
-    }
-    return 0;
 }
 
 static int send_reply(LhProtocolClient *client,
