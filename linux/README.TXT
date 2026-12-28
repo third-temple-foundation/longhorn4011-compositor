@@ -261,10 +261,11 @@ failure or session revocation can prevent restore.
 
 NOT IMPLEMENTED
 ---------------
-- rich MIME clipboard offers, ownership notifications and persistence
+- rich MIME clipboard formats, explicit ownership semantics and persistence
 - application process supervision and launch/exit management
 - locale keymaps and IME composition
-- shell per-pixel glass materials and full Plex glass textures/effects
+- full Plex per-pixel material/texture effects; current shell already uses
+  CPU backdrop blur and window opacity for its glass panels
 - atomic KMS and multi-output layout
 - GPU acceleration
 - verified hardware operation on a physical DRM/KMS device
@@ -273,7 +274,7 @@ NEXT
 ----
 1. Qualify page-flip, VT release/acquire and restore behavior on physical DRM hardware.
 2. Add atomic KMS and multiple outputs.
-3. Add rich MIME clipboard offers, locale keymaps, IME composition and richer Plex glass materials.
+3. Add rich MIME clipboard formats, explicit clipboard ownership, locale keymaps, IME composition and fuller Plex per-pixel materials.
 
 VERIFICATION BOUNDARY
 ---------------------
@@ -283,7 +284,9 @@ compositor scenes, overlapping blits and alternating double-buffer parity.
 The same test suite also runs under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Local protocol tests
 cover UTF-8 validation, atomic rejection of invalid text, the 4095-byte
-boundary, short-buffer handling, clearing and cross-client sharing.
+boundary, short-buffer handling, clearing, cross-client sharing and clipboard
+change events including headless clients. Shell tests cover stable taskbar
+ordering, minimize/restore, focus transfer and page navigation.
 CI has no physical DRM device and does not prove scanout, VT handoff,
 input hardware behavior, GPU operation or display recovery.
 A successful --run session on a real dedicated VT is required before

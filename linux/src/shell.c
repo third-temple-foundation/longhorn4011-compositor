@@ -754,6 +754,49 @@ int lh_shell_self_test(void)
                 LH_SHELL_ACTION_CONSUMED ||
             compositor.focused_id != first_id)
             goto done;
+
+        {
+            uint32_t extra_ids[9];
+            size_t i;
+
+            for (i = 0; i < sizeof(extra_ids) / sizeof(extra_ids[0]); ++i) {
+                if (lh_compositor_window_create(
+                        &compositor, 120 + (int32_t)(i % 3) * 44,
+                        100 + (int32_t)(i % 2) * 36, 80, 60,
+                        &extra_ids[i]) != 0)
+                    goto done;
+            }
+            if (lh_shell_pointer_action(&compositor, &shell, 626,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                shell.taskbar_first != 9)
+                goto done;
+            if (lh_shell_pointer_action(&compositor, &shell, 116,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                compositor.focused_id != extra_ids[7])
+                goto done;
+            if (lh_shell_pointer_action(&compositor, &shell, 626,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                shell.taskbar_first != 9)
+                goto done;
+            if (lh_shell_pointer_action(&compositor, &shell, 606,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                shell.taskbar_first != 0)
+                goto done;
+            if (lh_shell_pointer_action(&compositor, &shell, 166,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                compositor.focused_id != second_id)
+                goto done;
+            if (lh_shell_pointer_action(&compositor, &shell, 606,
+                                        (int32_t)taskbar_y) !=
+                    LH_SHELL_ACTION_CONSUMED ||
+                shell.taskbar_first != 0)
+                goto done;
+        }
     }
     result = 0;
 
