@@ -1817,9 +1817,17 @@ int lh_drm_desktop_input_self_test(void)
     }
     failure_stage = 5;
     button.value = 0;
-    if (desktop_input_event(&button, &input) != 0 ||
-        desktop_button_is_consumed(&input, BTN_LEFT))
-        goto done;
+    {
+        int release_result = desktop_input_event(&button, &input);
+        int consumed_after = desktop_button_is_consumed(&input, BTN_LEFT);
+        int key_down_after = desktop_input_key_is_down(&input, BTN_LEFT);
+        fprintf(stderr,
+                "TASKBAR_RELEASE rc=%d consumed=%d key_down=%d devices=%zu code=%u value=%d\n",
+                release_result, consumed_after, key_down_after,
+                input.device_count, button.code, button.value);
+        if (release_result != 0 || consumed_after)
+            goto done;
+    }
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
     protocol.clients[1].output_head = 0;
