@@ -13,6 +13,31 @@
 #include <time.h>
 #include <unistd.h>
 
+static int protocol_test_wait_clipboard_event(
+    LhClient *client, size_t expected_length, uint32_t *generation)
+{
+    LhProtocolEvent event;
+    size_t attempts;
+
+    for (attempts = 0; attempts < 16; ++attempts) {
+        int rc = lh_client_poll_event(client, &event, 1000);
+        if (rc != 1)
+            return -1;
+        if (event.kind != LH_PROTOCOL_EVENT_CLIPBOARD)
+            continue;
+        if (!event.code || event.value < 0 ||
+            (size_t)event.value != expected_length) {
+            errno = EPROTO;
+            return -1;
+        }
+        if (generation)
+            *generation = event.code;
+        return 0;
+    }
+    errno = ELOOP;
+    return -1;
+}
+
 static void protocol_test_child(void)
 {
     LhClient client;
@@ -25,6 +50,8 @@ static void protocol_test_child(void)
         _exit(10);
     if (lh_client_window_create(&client, 2, 3, 80, 60) != 0)
         _exit(11);
+    if (lh_client_connect(&peer) != 0)
+        _exit(38);
     if (lh_client_set_title(&client, "Protocol Self Test") != 0)
         _exit(19);
     if (lh_client_set_opacity(&client, 192) != 0 ||
@@ -45,10 +72,23 @@ static void protocol_test_child(void)
         char short_buffer[4];
         char maximum_text[LH_PROTOCOL_CLIPBOARD_SIZE];
         size_t text_length = 0;
+        uint32_t first_generation = 0;
+        uint32_t second_generation = 0;
+
+        if (lh_client_clipboard_get(&peer, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != 0 || readback[0] != '\0')
+            _exit(39);
 
         if (lh_client_clipboard_set(&client, local_text,
                                     sizeof(local_text) - 1) != 0 ||
             lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(local_text) - 1 ||
+            memcmp(readback, local_text, text_length + 1) != 0 ||
+            protocol_test_wait_clipboard_event(
+                &peer, sizeof(local_text) - 1, &first_generation) != 0 ||
+            lh_client_clipboard_get(&peer, readback, sizeof(readback),
                                     &text_length) != 0 ||
             text_length != sizeof(local_text) - 1 ||
             memcmp(readback, local_text, text_length + 1) != 0)
@@ -68,7 +108,8 @@ static void protocol_test_child(void)
             lh_client_clipboard_get(&client, readback, sizeof(readback),
                                     &text_length) != 0 ||
             text_length != sizeof(local_text) - 1 ||
-            memcmp(readback, local_text, text_length + 1) != 0)
+            memcmp(readback, local_text, text_length + 1) != 0 ||
+            lh_client_poll_event(&peer, &event, 0) != 0)
             _exit(27);
         errno = 0;
         if (lh_client_clipboard_set(&client, embedded_nul,
@@ -83,27 +124,37 @@ static void protocol_test_child(void)
                                     &text_length) != 0 ||
             text_length != sizeof(maximum_text) - 1 ||
             readback[text_length] != '\0' ||
-            memcmp(readback, maximum_text, text_length) != 0)
+            memcmp(readback, maximum_text, text_length) != 0 ||
+            protocol_test_wait_clipboard_event(
+                &peer, sizeof(maximum_text) - 1, &second_generation) != 0 ||
+            second_generation == first_generation)
             _exit(29);
+        if (lh_client_clipboard_get(&peer, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(maximum_text) - 1 ||
+            memcmp(readback, maximum_text, text_length) != 0)
+            _exit(40);
         errno = 0;
         if (lh_client_clipboard_set(&client, maximum_text,
                                     sizeof(maximum_text)) != -1 ||
-            errno != E2BIG)
+            errno != E2BIG ||
+            lh_client_poll_event(&peer, &event, 0) != 0)
             _exit(30);
 
-        if (lh_client_connect(&peer) != 0 ||
-            lh_client_clipboard_get(&peer, readback, sizeof(readback),
-                                    &text_length) != 0 ||
-            text_length != sizeof(maximum_text) - 1 ||
-            memcmp(readback, maximum_text, text_length) != 0 ||
-            lh_client_clipboard_set(&peer, shared_text,
+        if (lh_client_clipboard_set(&peer, shared_text,
                                     sizeof(shared_text) - 1) != 0 ||
+            protocol_test_wait_clipboard_event(
+                &client, sizeof(shared_text) - 1, &first_generation) != 0 ||
+            first_generation == second_generation ||
             lh_client_clipboard_get(&client, readback, sizeof(readback),
                                     &text_length) != 0 ||
             text_length != sizeof(shared_text) - 1 ||
             memcmp(readback, shared_text, text_length + 1) != 0)
             _exit(31);
         if (lh_client_clipboard_set(&peer, NULL, 0) != 0 ||
+            protocol_test_wait_clipboard_event(&client, 0,
+                                                &second_generation) != 0 ||
+            second_generation == first_generation ||
             lh_client_clipboard_get(&client, readback, sizeof(readback),
                                     &text_length) != 0 ||
             text_length != 0 || readback[0] != '\0')
