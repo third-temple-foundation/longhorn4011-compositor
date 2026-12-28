@@ -59,6 +59,9 @@ int lh_compositor_window_create(LhCompositor *compositor, int32_t x,
 int lh_compositor_window_destroy(LhCompositor *compositor, uint32_t id);
 int lh_compositor_window_move(LhCompositor *compositor, uint32_t id,
                               int32_t x, int32_t y);
+int lh_compositor_window_resize(LhCompositor *compositor, uint32_t id,
+                                int32_t x, int32_t y,
+                                uint32_t width, uint32_t height);
 int lh_compositor_window_set_visible(LhCompositor *compositor, uint32_t id,
                                      int visible);
 int lh_compositor_window_raise(LhCompositor *compositor, uint32_t id);

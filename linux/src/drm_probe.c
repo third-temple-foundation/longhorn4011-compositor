@@ -999,6 +999,12 @@ done:
 }
 
 
+#define DESKTOP_RESIZE_LEFT UINT32_C(0x01)
+#define DESKTOP_RESIZE_RIGHT UINT32_C(0x02)
+#define DESKTOP_RESIZE_TOP UINT32_C(0x04)
+#define DESKTOP_RESIZE_BOTTOM UINT32_C(0x08)
+#define DESKTOP_RESIZE_BORDER 8
+
 typedef struct DesktopInput {
     LhCompositor *compositor;
     LhProtocolServer *protocol;
@@ -1012,6 +1018,18 @@ typedef struct DesktopInput {
     uint32_t drag_id;
     int32_t drag_offset_x;
     int32_t drag_offset_y;
+    uint32_t resize_id;
+    unsigned int resize_edges;
+    int32_t resize_start_pointer_x;
+    int32_t resize_start_pointer_y;
+    int32_t resize_start_x;
+    int32_t resize_start_y;
+    uint32_t resize_start_width;
+    uint32_t resize_start_height;
+    int32_t resize_x;
+    int32_t resize_y;
+    uint32_t resize_width;
+    uint32_t resize_height;
     LhInputDevice *devices;
     size_t device_count;
     unsigned int shift_down;
@@ -1169,6 +1187,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
 
         desktop_refresh_keyboard_state(input);
         input->drag_id = 0;
+        input->resize_id = 0;
+        input->resize_edges = 0;
         /*
          * A lost evdev stream has no reliable future key/button release.
          * Close every captured state on the client that received its press.
@@ -1321,7 +1341,79 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         }
         (void)lh_compositor_cursor_move(input->compositor,
                                         input->pointer_x, input->pointer_y);
-        if (input->drag_id) {
+        if (input->resize_id) {
+            int64_t dx = (int64_t)input->pointer_x -
+                         input->resize_start_pointer_x;
+            int64_t dy = (int64_t)input->pointer_y -
+                         input->resize_start_pointer_y;
+            int64_t next_x = input->resize_start_x;
+            int64_t next_y = input->resize_start_y;
+            int64_t next_width = input->resize_start_width;
+            int64_t next_height = input->resize_start_height;
+            int64_t right = (int64_t)input->resize_start_x +
+                            input->resize_start_width;
+            int64_t bottom = (int64_t)input->resize_start_y +
+                             input->resize_start_height;
+
+            if (lh_compositor_window_get_geometry(
+                    input->compositor, input->resize_id,
+                    NULL, NULL, NULL, NULL) != 0) {
+                input->resize_id = 0;
+                input->resize_edges = 0;
+            } else {
+                if (input->resize_edges & DESKTOP_RESIZE_LEFT) {
+                    next_x += dx;
+                    next_width -= dx;
+                    if (next_x < 0) {
+                        next_x = 0;
+                        next_width = right;
+                    }
+                    if (next_width < LH_PROTOCOL_MIN_WIDTH) {
+                        next_width = LH_PROTOCOL_MIN_WIDTH;
+                        next_x = right - next_width;
+                    }
+                } else if (input->resize_edges & DESKTOP_RESIZE_RIGHT) {
+                    next_width += dx;
+                }
+                if (input->resize_edges & DESKTOP_RESIZE_TOP) {
+                    next_y += dy;
+                    next_height -= dy;
+                    if (next_y < 0) {
+                        next_y = 0;
+                        next_height = bottom;
+                    }
+                    if (next_height < LH_PROTOCOL_MIN_HEIGHT) {
+                        next_height = LH_PROTOCOL_MIN_HEIGHT;
+                        next_y = bottom - next_height;
+                    }
+                } else if (input->resize_edges & DESKTOP_RESIZE_BOTTOM) {
+                    next_height += dy;
+                }
+                if (next_width < LH_PROTOCOL_MIN_WIDTH)
+                    next_width = LH_PROTOCOL_MIN_WIDTH;
+                if (next_height < LH_PROTOCOL_MIN_HEIGHT)
+                    next_height = LH_PROTOCOL_MIN_HEIGHT;
+                if (next_width > input->compositor->output.width)
+                    next_width = input->compositor->output.width;
+                if (next_height > input->compositor->output.height)
+                    next_height = input->compositor->output.height;
+                if (next_x + next_width >
+                    input->compositor->output.width)
+                    next_width = input->compositor->output.width - next_x;
+                if (next_y + next_height >
+                    input->compositor->output.height)
+                    next_height = input->compositor->output.height - next_y;
+                if (next_width >= LH_PROTOCOL_MIN_WIDTH &&
+                    next_height >= LH_PROTOCOL_MIN_HEIGHT &&
+                    next_x >= 0 && next_y >= 0 &&
+                    next_x <= INT32_MAX && next_y <= INT32_MAX) {
+                    input->resize_x = (int32_t)next_x;
+                    input->resize_y = (int32_t)next_y;
+                    input->resize_width = (uint32_t)next_width;
+                    input->resize_height = (uint32_t)next_height;
+                }
+            }
+        } else if (input->drag_id) {
             int32_t x, y;
             uint32_t width, height;
             if (lh_compositor_window_get_geometry(input->compositor,
@@ -1402,6 +1494,38 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                                         LH_COMPOSITOR_TITLEBAR_HEIGHT;
                     int64_t close_left = (int64_t)x + width - 20;
                     int64_t close_top = (int64_t)y - 19;
+                    unsigned int edges = 0;
+
+                    if (input->pointer_y >= y &&
+                        (int64_t)input->pointer_y < (int64_t)y + height) {
+                        if (input->pointer_x < x + DESKTOP_RESIZE_BORDER)
+                            edges |= DESKTOP_RESIZE_LEFT;
+                        if ((int64_t)input->pointer_x >=
+                            (int64_t)x + width - DESKTOP_RESIZE_BORDER)
+                            edges |= DESKTOP_RESIZE_RIGHT;
+                        if (input->pointer_y < y + DESKTOP_RESIZE_BORDER)
+                            edges |= DESKTOP_RESIZE_TOP;
+                        if ((int64_t)input->pointer_y >=
+                            (int64_t)y + height - DESKTOP_RESIZE_BORDER)
+                            edges |= DESKTOP_RESIZE_BOTTOM;
+                    }
+                    if (edges) {
+                        desktop_button_set_consumed(input, event->code, 1);
+                        input->resize_id = id;
+                        input->resize_edges = edges;
+                        input->resize_start_pointer_x = input->pointer_x;
+                        input->resize_start_pointer_y = input->pointer_y;
+                        input->resize_start_x = x;
+                        input->resize_start_y = y;
+                        input->resize_start_width = width;
+                        input->resize_start_height = height;
+                        input->resize_x = x;
+                        input->resize_y = y;
+                        input->resize_width = width;
+                        input->resize_height = height;
+                        input->drag_id = 0;
+                        return 0;
+                    }
 
                     if (input->pointer_y >= title_top &&
                         input->pointer_y < y) {
@@ -1437,6 +1561,28 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 return 0;
             }
         } else if (event->value == 0) {
+            if (left_button && input->resize_id &&
+                !desktop_input_key_is_down(input, event->code)) {
+                uint32_t resize_id = input->resize_id;
+                int32_t resize_x = input->resize_x;
+                int32_t resize_y = input->resize_y;
+                uint32_t resize_width = input->resize_width;
+                uint32_t resize_height = input->resize_height;
+                int changed =
+                    resize_x != input->resize_start_x ||
+                    resize_y != input->resize_start_y ||
+                    resize_width != input->resize_start_width ||
+                    resize_height != input->resize_start_height;
+
+                input->resize_id = 0;
+                input->resize_edges = 0;
+                if (changed)
+                    (void)lh_protocol_server_request_resize(
+                        input->protocol, input->compositor, resize_id,
+                        resize_x, resize_y, resize_width, resize_height);
+                desktop_button_set_consumed(input, event->code, 0);
+                return 0;
+            }
             if (desktop_button_is_consumed(input, event->code)) {
                 if (!desktop_input_key_is_down(input, event->code))
                     desktop_button_set_consumed(input, event->code, 0);
@@ -1465,7 +1611,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
         return 0;
     }
     if ((event->kind == LH_INPUT_POINTER_REL ||
-         event->kind == LH_INPUT_POINTER_ABS) && input->drag_id)
+         event->kind == LH_INPUT_POINTER_ABS) &&
+        (input->drag_id || input->resize_id))
         return 0;
     (void)lh_protocol_server_send_input(input->protocol,
                                         input->compositor, event,
@@ -1721,9 +1868,14 @@ int lh_drm_desktop_input_self_test(void)
         desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 1 ||
         protocol.clients[0].output[0].type != LH_PROTOCOL_EVENT ||
-        protocol.clients[0].output[0].event_kind != UINT32_C(0x103) ||
+        protocol.clients[0].output[0].event_kind !=
+            LH_PROTOCOL_EVENT_RESIZE ||
+        protocol.clients[0].output[0].x != 300 ||
+        protocol.clients[0].output[0].y != 180 ||
         protocol.clients[0].output[0].width != 210 ||
-        protocol.clients[0].output[0].height != 160)
+        protocol.clients[0].output[0].height != 160 ||
+        !protocol.clients[0].resize_pending ||
+        protocol.clients[1].output_count != 0)
         goto done;
 
     protocol.clients[0].output_head = 0;

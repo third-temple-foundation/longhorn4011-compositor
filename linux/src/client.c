@@ -162,7 +162,11 @@ static int queue_event(LhClient *client,
         .value = message->event_value,
         .time_us = message->event_time_us,
         .pointer_x = message->pointer_x,
-        .pointer_y = message->pointer_y
+        .pointer_y = message->pointer_y,
+        .x = message->x,
+        .y = message->y,
+        .width = message->width,
+        .height = message->height
     };
     ++client->event_count;
     return 0;
@@ -545,6 +549,87 @@ int lh_client_window_create(LhClient *client, int32_t x, int32_t y,
     return 0;
 }
 
+int lh_client_window_resize(LhClient *client, int32_t x, int32_t y,
+                            uint32_t width, uint32_t height)
+{
+    LhProtocolMessage message;
+    uint64_t bytes;
+    uint32_t copy_width, copy_height, row;
+    int new_memfd;
+    void *new_mapping;
+
+    if (!client || client->fd < 0 || !client->window_id ||
+        client->memfd < 0 || !client->pixels ||
+        width < LH_PROTOCOL_MIN_WIDTH || height < LH_PROTOCOL_MIN_HEIGHT) {
+        errno = EINVAL;
+        return -1;
+    }
+    if ((uint64_t)width >
+        LH_PROTOCOL_MAX_SURFACE_BYTES / sizeof(uint32_t) / height) {
+        errno = EFBIG;
+        return -1;
+    }
+    bytes = (uint64_t)width * height * sizeof(uint32_t);
+    if (bytes > LH_PROTOCOL_MAX_SURFACE_BYTES || bytes > SIZE_MAX) {
+        errno = EFBIG;
+        return -1;
+    }
+    new_memfd = memfd_create("longhorn4011-surface",
+                             MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (new_memfd < 0)
+        return -1;
+    if (ftruncate(new_memfd, (off_t)bytes) != 0) {
+        int saved = errno;
+        close(new_memfd);
+        errno = saved;
+        return -1;
+    }
+    new_mapping = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, new_memfd, 0);
+    if (new_mapping == MAP_FAILED) {
+        int saved = errno;
+        close(new_memfd);
+        errno = saved;
+        return -1;
+    }
+    memset(new_mapping, 0, (size_t)bytes);
+    copy_width = client->width < width ? client->width : width;
+    copy_height = client->height < height ? client->height : height;
+    for (row = 0; row < copy_height; ++row) {
+        memcpy((uint32_t *)new_mapping + (size_t)row * width,
+               client->pixels + (size_t)row * client->width,
+               (size_t)copy_width * sizeof(uint32_t));
+    }
+
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_RESIZE;
+    message.window_id = client->window_id;
+    message.x = x;
+    message.y = y;
+    message.width = width;
+    message.height = height;
+    if (transact(client, &message, new_memfd) != 0) {
+        int saved = errno;
+        (void)munmap(new_mapping, (size_t)bytes);
+        close(new_memfd);
+        errno = saved;
+        return -1;
+    }
+
+    if (client->pixels && client->map_size)
+        (void)munmap(client->pixels, client->map_size);
+    if (client->memfd >= 0)
+        close(client->memfd);
+    client->memfd = new_memfd;
+    client->pixels = new_mapping;
+    client->map_size = (size_t)bytes;
+    client->width = width;
+    client->height = height;
+    return 0;
+}
+
 int lh_client_present(LhClient *client, LhRect damage)
 {
     LhProtocolMessage message;
@@ -772,6 +857,10 @@ int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
     event->time_us = message.event_time_us;
     event->pointer_x = message.pointer_x;
     event->pointer_y = message.pointer_y;
+    event->x = message.x;
+    event->y = message.y;
+    event->width = message.width;
+    event->height = message.height;
     return 1;
 }
 

@@ -707,6 +707,124 @@ static int handle_create(LhProtocolClient *client, LhCompositor *compositor,
     return 0;
 }
 
+static int handle_resize(LhProtocolClient *client,
+                         LhCompositor *compositor,
+                         const LhProtocolMessage *message, int memfd)
+{
+    struct stat st;
+    uint64_t bytes;
+    void *mapping;
+    LhSurface *surface;
+    uint32_t row;
+    int32_t old_x, old_y;
+    uint32_t old_width, old_height;
+
+    if (!client->window_id || message->window_id != client->window_id ||
+        memfd < 0 || !client->resize_pending ||
+        message->x != client->pending_x ||
+        message->y != client->pending_y ||
+        message->width != client->pending_width ||
+        message->height != client->pending_height) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (message->width < LH_PROTOCOL_MIN_WIDTH ||
+        message->height < LH_PROTOCOL_MIN_HEIGHT ||
+        message->width > compositor->output.width ||
+        message->height > compositor->output.height) {
+        errno = ERANGE;
+        return -1;
+    }
+    if ((uint64_t)message->width >
+        LH_PROTOCOL_MAX_SURFACE_BYTES / sizeof(uint32_t) /
+            message->height) {
+        errno = EFBIG;
+        return -1;
+    }
+    bytes = (uint64_t)message->width * message->height * sizeof(uint32_t);
+    if (bytes > SIZE_MAX) {
+        errno = EFBIG;
+        return -1;
+    }
+    if (lh_compositor_window_get_geometry(
+            compositor, client->window_id, &old_x, &old_y,
+            &old_width, &old_height) != 0 ||
+        old_width != client->width || old_height != client->height) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (fcntl(memfd, F_GET_SEALS) < 0 ||
+        fcntl(memfd, F_ADD_SEALS,
+              F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
+        return -1;
+    if (fstat(memfd, &st) != 0)
+        return -1;
+    if (st.st_size < 0 || (uint64_t)st.st_size != bytes) {
+        errno = EINVAL;
+        return -1;
+    }
+    mapping = mmap(NULL, (size_t)bytes, PROT_READ, MAP_SHARED, memfd, 0);
+    if (mapping == MAP_FAILED)
+        return -1;
+
+    if (lh_compositor_window_resize(compositor, client->window_id,
+                                    message->x, message->y,
+                                    message->width, message->height) != 0) {
+        int saved = errno;
+        munmap(mapping, (size_t)bytes);
+        errno = saved;
+        return -1;
+    }
+    surface = lh_compositor_window_surface(compositor, client->window_id);
+    if (!surface || surface->width != message->width ||
+        surface->height != message->height) {
+        (void)lh_compositor_window_resize(
+            compositor, client->window_id, old_x, old_y,
+            old_width, old_height);
+        munmap(mapping, (size_t)bytes);
+        errno = EFAULT;
+        return -1;
+    }
+    for (row = 0; row < message->height; ++row) {
+        memcpy(surface->pixels + (size_t)row * surface->stride,
+               (const uint32_t *)mapping + (size_t)row * message->width,
+               (size_t)message->width * sizeof(uint32_t));
+    }
+    if (lh_compositor_window_damage(
+            compositor, client->window_id,
+            (LhRect){0, 0, message->width, message->height}) != 0) {
+        int saved = errno;
+        (void)lh_compositor_window_resize(
+            compositor, client->window_id, old_x, old_y,
+            old_width, old_height);
+        munmap(mapping, (size_t)bytes);
+        errno = saved;
+        return -1;
+    }
+
+    {
+        const uint32_t *old_pixels = client->pixels;
+        size_t old_size = client->map_size;
+        int old_memfd = client->memfd;
+
+        client->pixels = mapping;
+        client->map_size = (size_t)bytes;
+        client->memfd = memfd;
+        client->width = message->width;
+        client->height = message->height;
+        client->resize_pending = 0;
+        client->pending_x = 0;
+        client->pending_y = 0;
+        client->pending_width = 0;
+        client->pending_height = 0;
+        if (old_pixels && old_size)
+            (void)munmap((void *)old_pixels, old_size);
+        if (old_memfd >= 0)
+            close(old_memfd);
+    }
+    return 0;
+}
+
 static int handle_present(LhProtocolClient *client, LhCompositor *compositor,
                           const LhProtocolMessage *message)
 {
@@ -767,6 +885,16 @@ static int handle_client_message(LhProtocolServer *server,
             close(received_fd);
             status = -EINVAL;
         } else if (handle_create(client, compositor, &message,
+                                 received_fd) != 0) {
+            status = -errno;
+            close(received_fd);
+        } else {
+            received_fd = -1;
+        }
+    } else if (message.type == LH_PROTOCOL_RESIZE) {
+        if (received_fd < 0) {
+            status = -EINVAL;
+        } else if (handle_resize(client, compositor, &message,
                                  received_fd) != 0) {
             status = -errno;
             close(received_fd);
@@ -863,6 +991,11 @@ static int handle_client_message(LhProtocolServer *server,
                 client->map_size = 0;
                 client->width = 0;
                 client->height = 0;
+                client->resize_pending = 0;
+                client->pending_x = 0;
+                client->pending_y = 0;
+                client->pending_width = 0;
+                client->pending_height = 0;
             }
         } else {
             status = -EINVAL;
@@ -1002,6 +1135,57 @@ int lh_protocol_server_send_text_to_window(
     }
     return send_window_event(server, compositor, window_id,
                              LH_PROTOCOL_EVENT_TEXT, codepoint, 1, 0, 0, 0);
+}
+
+int lh_protocol_server_request_resize(LhProtocolServer *server,
+                                      LhCompositor *compositor,
+                                      uint32_t window_id, int32_t x,
+                                      int32_t y, uint32_t width,
+                                      uint32_t height)
+{
+    LhProtocolClient *client;
+    LhProtocolMessage message;
+    int64_t right = (int64_t)x + width;
+    int64_t bottom = (int64_t)y + height;
+
+    if (!server || !compositor || !window_id || x < 0 || y < 0 ||
+        width < LH_PROTOCOL_MIN_WIDTH ||
+        height < LH_PROTOCOL_MIN_HEIGHT ||
+        width > compositor->output.width ||
+        height > compositor->output.height ||
+        right > compositor->output.width ||
+        bottom > compositor->output.height) {
+        errno = EINVAL;
+        return -1;
+    }
+    client = client_for_window(server, window_id);
+    if (!client) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (client->resize_pending) {
+        errno = EBUSY;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.window_id = window_id;
+    message.event_kind = LH_PROTOCOL_EVENT_RESIZE;
+    message.x = x;
+    message.y = y;
+    message.width = width;
+    message.height = height;
+    if (client_queue_packet(client, &message) != 0)
+        return -1;
+
+    client->resize_pending = 1;
+    client->pending_x = x;
+    client->pending_y = y;
+    client->pending_width = width;
+    client->pending_height = height;
+    return 0;
 }
 
 int lh_protocol_server_request_close(LhProtocolServer *server,

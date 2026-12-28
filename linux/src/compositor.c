@@ -707,6 +707,55 @@ int lh_compositor_window_move(LhCompositor *c, uint32_t id,
     return 0;
 }
 
+int lh_compositor_window_resize(LhCompositor *c, uint32_t id,
+                                int32_t x, int32_t y,
+                                uint32_t width, uint32_t height)
+{
+    LhCompositorWindow *window;
+    LhSurface replacement = {0};
+    LhSurface previous;
+    uint32_t copy_width, copy_height, row;
+
+    if (!c || !c->output.pixels || !width || !height ||
+        width > c->output.width || height > c->output.height) {
+        errno = EINVAL;
+        return -1;
+    }
+    window = find_window(c, id, NULL);
+    if (!window) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (window->x == x && window->y == y &&
+        window->surface.width == width &&
+        window->surface.height == height)
+        return 0;
+    if (lh_surface_init(&replacement, width, height) != 0) {
+        errno = ENOMEM;
+        return -1;
+    }
+
+    copy_width = window->surface.width < width
+        ? window->surface.width : width;
+    copy_height = window->surface.height < height
+        ? window->surface.height : height;
+    for (row = 0; row < copy_height; ++row) {
+        memcpy(replacement.pixels + (size_t)row * replacement.stride,
+               window->surface.pixels +
+                   (size_t)row * window->surface.stride,
+               (size_t)copy_width * sizeof(uint32_t));
+    }
+
+    damage_window_bounds(c, window);
+    previous = window->surface;
+    window->surface = replacement;
+    window->x = x;
+    window->y = y;
+    damage_window_bounds(c, window);
+    lh_surface_destroy(&previous);
+    return 0;
+}
+
 int lh_compositor_window_set_visible(LhCompositor *c, uint32_t id, int visible)
 {
     LhCompositorWindow *w = find_window(c, id, NULL);
@@ -1153,6 +1202,72 @@ damage_done:
         return 1;
 damage_tests_done:
         ;
+    }
+
+    {
+        LhCompositor resize_compositor;
+        LhSurface *resize_surface;
+        uint32_t resize_id = 0;
+        int32_t resize_x, resize_y;
+        uint32_t resize_width, resize_height;
+        int resize_result = 1;
+
+        memset(&resize_compositor, 0, sizeof(resize_compositor));
+        if (lh_compositor_init(&resize_compositor, 80, 60, 0) != 0)
+            return 1;
+        if (lh_compositor_window_create(&resize_compositor, 10, 12, 3, 2,
+                                        &resize_id) != 0)
+            goto resize_done;
+        resize_surface = lh_compositor_window_surface(
+            &resize_compositor, resize_id);
+        if (!resize_surface)
+            goto resize_done;
+        resize_surface->pixels[0] = UINT32_C(0x00112233);
+        resize_surface->pixels[1] = UINT32_C(0x00445566);
+        resize_surface->pixels[2] = UINT32_C(0x00778899);
+        resize_surface->pixels[resize_surface->stride] =
+            UINT32_C(0x00aabbcc);
+        resize_surface->pixels[resize_surface->stride + 1] =
+            UINT32_C(0x00ddeeff);
+        resize_surface->pixels[resize_surface->stride + 2] =
+            UINT32_C(0x00010203);
+        if (lh_compositor_window_resize(&resize_compositor, resize_id,
+                                        9, 11, 5, 4) != 0)
+            goto resize_done;
+        resize_surface = lh_compositor_window_surface(
+            &resize_compositor, resize_id);
+        if (!resize_surface || resize_surface->width != 5 ||
+            resize_surface->height != 4 || resize_surface->stride != 5 ||
+            resize_surface->pixels[0] != UINT32_C(0x00112233) ||
+            resize_surface->pixels[1] != UINT32_C(0x00445566) ||
+            resize_surface->pixels[2] != UINT32_C(0x00778899) ||
+            resize_surface->pixels[5] != UINT32_C(0x00aabbcc) ||
+            resize_surface->pixels[6] != UINT32_C(0x00ddeeff) ||
+            resize_surface->pixels[7] != UINT32_C(0x00010203) ||
+            resize_surface->pixels[3] != 0 ||
+            resize_surface->pixels[4] != 0 ||
+            resize_surface->pixels[15] != 0)
+            goto resize_done;
+        errno = 0;
+        if (lh_compositor_window_resize(&resize_compositor, resize_id,
+                                        9, 11, 0, 4) == 0 ||
+            errno != EINVAL ||
+            lh_compositor_window_get_geometry(
+                &resize_compositor, resize_id, &resize_x, &resize_y,
+                &resize_width, &resize_height) != 0 ||
+            resize_x != 9 || resize_y != 11 ||
+            resize_width != 5 || resize_height != 4)
+            goto resize_done;
+        resize_surface = lh_compositor_window_surface(
+            &resize_compositor, resize_id);
+        if (!resize_surface || resize_surface->pixels[0] !=
+            UINT32_C(0x00112233))
+            goto resize_done;
+        resize_result = 0;
+resize_done:
+        lh_compositor_destroy(&resize_compositor);
+        if (resize_result != 0)
+            return 1;
     }
 
     {

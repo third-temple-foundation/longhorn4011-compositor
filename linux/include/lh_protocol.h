@@ -12,8 +12,11 @@
 #define LH_PROTOCOL_VERSION 5
 #define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
 #define LH_PROTOCOL_CLIPBOARD_SIZE 4096u /* includes the trailing NUL */
+#define LH_PROTOCOL_MIN_WIDTH 64u
+#define LH_PROTOCOL_MIN_HEIGHT 48u
 #define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
 #define LH_PROTOCOL_EVENT_TEXT UINT32_C(0x102)
+#define LH_PROTOCOL_EVENT_RESIZE UINT32_C(0x103)
 #define LH_PROTOCOL_MAX_CLIENTS 16
 #define LH_PROTOCOL_OUTPUT_QUEUE 32
 #define LH_PROTOCOL_EVENT_FOCUS UINT32_C(0x100)
@@ -30,7 +33,8 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_OPACITY = 7,
     LH_PROTOCOL_PIXEL_FORMAT = 8,
     LH_PROTOCOL_CLIPBOARD_SET = 9,
-    LH_PROTOCOL_CLIPBOARD_GET = 10
+    LH_PROTOCOL_CLIPBOARD_GET = 10,
+    LH_PROTOCOL_RESIZE = 11
 } LhProtocolType;
 
 typedef struct LhProtocolMessage {
@@ -64,6 +68,10 @@ typedef struct LhProtocolEvent {
     int64_t time_us;
     int32_t pointer_x;
     int32_t pointer_y;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
 } LhProtocolEvent;
 
 typedef struct LhProtocolClient {
@@ -76,6 +84,11 @@ typedef struct LhProtocolClient {
     uint32_t height;
     size_t map_size;
     const uint32_t *pixels;
+    unsigned int resize_pending;
+    int32_t pending_x;
+    int32_t pending_y;
+    uint32_t pending_width;
+    uint32_t pending_height;
     LhProtocolMessage output[LH_PROTOCOL_OUTPUT_QUEUE];
     size_t output_head;
     size_t output_count;
@@ -108,6 +121,11 @@ int lh_protocol_server_send_input_to_window(
 int lh_protocol_server_request_close(LhProtocolServer *server,
                                      LhCompositor *compositor,
                                      uint32_t window_id);
+int lh_protocol_server_request_resize(LhProtocolServer *server,
+                                      LhCompositor *compositor,
+                                      uint32_t window_id, int32_t x,
+                                      int32_t y, uint32_t width,
+                                      uint32_t height);
 int lh_protocol_server_send_text(LhProtocolServer *server,
                                  LhCompositor *compositor,
                                  uint32_t codepoint);

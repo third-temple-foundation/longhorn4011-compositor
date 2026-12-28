@@ -163,6 +163,9 @@ Operations:
 - raw EV_KEY events remain available independently for release and shortcut handling
 - DESTROY the client window
 - CLIPBOARD_SET / CLIPBOARD_GET bounded UTF-8 plain text
+- LH_PROTOCOL_EVENT_RESIZE asks a client to replace its surface; the client
+  acknowledges with LH_PROTOCOL_RESIZE and a new sealed memfd through
+  lh_client_window_resize()
 
 The compositor owns titlebars and close controls. Clicking close queues
 LH_PROTOCOL_EVENT_CLOSE to the owning client. The client decides when to
@@ -186,7 +189,11 @@ use software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
 glass textures, blur and full Plex glass effects. The clipboard is plain
 UTF-8; rich MIME offers and ownership notifications are not implemented.
-A full application lifecycle manager is also absent. The built-in text
+A full application lifecycle manager is also absent. The compositor keeps
+the old surface until the client submits a replacement shared-memory surface
+matching the exact pending geometry. Descriptor, byte-size and mapping checks
+complete before the old mapping is released. Client pixels in the overlapping
+rectangle are preserved when the new surface is allocated. The built-in text
 translator is a fixed US layout; locale layouts and IME composition are not
 implemented.
 NATIVE COMPOSITOR SESSION
