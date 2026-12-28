@@ -1463,6 +1463,8 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                     input->shell, input->pointer_x, input->pointer_y);
                 if (action == LH_SHELL_ACTION_CONSUMED) {
                     desktop_button_set_consumed(input, event->code, 1);
+                    (void)lh_protocol_server_sync_focus(
+                        input->protocol, input->compositor);
                     return 0;
                 }
                 if (action == LH_SHELL_ACTION_CLOSE_FOCUSED) {
@@ -1633,7 +1635,7 @@ int lh_drm_desktop_input_self_test(void)
         int32_t y;
     } shell_points[] = {
         {200, 10},   /* topbar */
-        {200, 450},  /* taskbar outside Start */
+        {500, 450},  /* taskbar area outside app buttons */
         {620, 100},  /* sidebar */
         {200, 200}   /* desktop surface */
     };
@@ -1767,9 +1769,60 @@ int lh_drm_desktop_input_self_test(void)
         }
     }
 
+    /*
+     * Taskbar buttons minimize the active app and restore it on the next
+     * click. Each transition must also update the client's focus state.
+     */
+    button.code = BTN_LEFT;
+    input.pointer_x = 116;
+    input.pointer_y = 450;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        compositor.focused_id != second_app_id ||
+        protocol.focused_window_id != second_app_id)
+        goto done;
+    {
+        size_t app_index;
+        unsigned int app_visible = 1;
+        for (app_index = 0; app_index < compositor.window_count; ++app_index)
+            if (compositor.windows[app_index].id == app_id)
+                app_visible = compositor.windows[app_index].visible;
+        if (app_visible)
+            goto done;
+    }
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT))
+        goto done;
+    input.pointer_x = 116;
+    input.pointer_y = 450;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        compositor.focused_id != app_id ||
+        protocol.focused_window_id != app_id)
+        goto done;
+    {
+        size_t app_index;
+        unsigned int app_visible = 0;
+        for (app_index = 0; app_index < compositor.window_count; ++app_index)
+            if (compositor.windows[app_index].id == app_id)
+                app_visible = compositor.windows[app_index].visible;
+        if (!app_visible)
+            goto done;
+    }
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT))
+        goto done;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+
     button.code = BTN_LEFT;
     input.pointer_x = 20;
     input.pointer_y = 450;
+    button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
         !shell.launcher_visible ||
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
