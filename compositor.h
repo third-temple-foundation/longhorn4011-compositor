@@ -1,24 +1,27 @@
-/* compositor.h - Phase 3 Authentic Longhorn 4011 Plex Desktop Compositor.
- * Real Win32 capture + Input forwarding + 4-edge resize + Auto-clamp + RSF1 Sidebar +
- * Plex Start Menu + Real HICONs + 240 Hz DCE/UXDESK animations + Build 4011 Cursors/Sounds. */
+/* compositor.h - Phase 4 & 5 Full Authentic Longhorn 4011 Plex Desktop Shell & Compositor. */
 #ifndef LH_COMPOSITOR_H
 #define LH_COMPOSITOR_H
 
 #include <windows.h>
 #include <stdint.h>
 #include "protocol.h"
+#include "lh_settings.h"
 #include "sidebar.h"
 #include "start_menu.h"
 #include "lh_media.h"
+#include "desktop_icons.h"
+#include "tray_info.h"
+#include "logoff_dialog.h"
+#include "winfs_search.h"
 
 #define LH_MAX_SPRITES    64
-#define LH_MAX_LAYERS     (LH_MAX_SPRITES + 4)
+#define LH_MAX_LAYERS     (LH_MAX_SPRITES + 16)
 #define LH_WINCAP_ID_BASE 0x50000000u
 
 enum SpriteKind {
     SPRITE_NONE   = 0,
-    SPRITE_WINCAP = 1,   /* live captured real Win32 window */
-    SPRITE_REMOTE = 2    /* out-of-process Named Pipe IPC client */
+    SPRITE_WINCAP = 1,
+    SPRITE_REMOTE = 2
 };
 
 enum HoverPart {
@@ -27,14 +30,15 @@ enum HoverPart {
     HOVER_MAX     = 2,
     HOVER_CLOSE   = 3,
     HOVER_START   = 4,
-    HOVER_TASKBTN = 5
+    HOVER_TASKBTN = 5,
+    HOVER_TRAY    = 6
 };
 
 enum AnimMode {
     ANIM_NONE     = 0,
-    ANIM_OPEN     = 1,   /* 180 ms ease-out alpha 0->target, scale 0.94->1.0 */
-    ANIM_MINIMIZE = 2,   /* 140 ms ease-in  alpha target->0, scale 1.0->0.90 */
-    ANIM_CLOSE    = 3    /* 140 ms ease-in  alpha target->0, scale 1.0->0.92 */
+    ANIM_OPEN     = 1,
+    ANIM_MINIMIZE = 2,
+    ANIM_CLOSE    = 3
 };
 
 enum ResizeEdge {
@@ -49,47 +53,47 @@ typedef struct Sprite {
     int       used;
     int       kind;
     uint32_t  id;
-    HWND      cap_hwnd;        /* SPRITE_WINCAP: real Win32 HWND */
+    HWND      cap_hwnd;
     DWORD     last_cap_ms;
-    int       left, top;       /* frame origin on compositor desktop */
-    int       cw, ch;          /* source client surface size */
-    int       dw, dh;          /* displayed client size (0 = use cw,ch) */
+    int       left, top;
+    int       cw, ch;
+    int       dw, dh;
     int       z;
     int       visible;
     int       minimized;
     int       closed_by_user;
-    uint32_t  alpha;           /* 0..255 */
+    uint32_t  alpha;
     wchar_t   title[128];
     int       has_icon;
-    uint32_t  icon[16 * 16];   /* Real 16x16 BGRA32 HICON from target window */
-    uint32_t *pixels;          /* client content, BGRA32, cw*ch, top-down */
-    HANDLE    section;         /* SPRITE_REMOTE mapping handle */
-    uint32_t *image;           /* composed Plex chrome + content, BGRA32 */
+    uint32_t  icon[16 * 16];
+    uint32_t *pixels;
+    HANDLE    section;
+    uint32_t *image;
     int       iw, ih;
     uint32_t  gen;
     int       dirty;
     int       maximized;
     int       sv_left, sv_top, sv_dw, sv_dh;
-    /* Phase 3: DCE/UXDESK 240 Hz delta-time animation state */
     int       anim_mode;
-    float     anim_t;          /* 0.0 .. 1.0 */
-    float     tilt_x;          /* subtle 3D perspective skew (-6..+6 px) */
+    float     anim_t;
+    float     tilt_x;
     float     drag_vx;
 } Sprite;
 
 typedef struct LhLayer {
-    const uint32_t *px;        /* BGRA32 straight alpha */
+    const uint32_t *px;
     int       w, h;
     int       x, y;
-    uint32_t  alpha;           /* 0..255 global opacity */
-    uint32_t  key;             /* texture cache key */
-    uint32_t  gen;             /* content generation */
-    float     scale;           /* 1.0 = normal */
-    float     tilt_x;          /* 0.0 = flat, +/-6.0 = DCE drag tilt */
+    uint32_t  alpha;
+    uint32_t  key;
+    uint32_t  gen;
+    float     scale;
+    float     tilt_x;
 } LhLayer;
 
 typedef struct Compositor {
     CRITICAL_SECTION lock;
+    LhConfig cfg;
     Sprite   sprites[LH_MAX_SPRITES];
     uint32_t focus_id;
     HWND     self_hwnd;
@@ -97,17 +101,23 @@ typedef struct Compositor {
     int      next_z;
     uint32_t wincap_seq;
     int      cap_cursor;
+    DWORD    last_autoscan_ms;
     /* wallpaper layer */
     uint32_t *wallpaper;
     uint32_t  wallpaper_gen;
-    /* overlay layer (Plex taskbar + Start + live clock + HUD) */
+    /* overlay layer (Plex taskbar + Start + real tray + clock + tooltip + HUD) */
     uint32_t *overlay;
     uint32_t  overlay_gen;
     int       overlay_dirty;
     DWORD     last_overlay_ms;
-    /* Phase 3: Authentic Sidebar & Start Menu */
-    LhSidebar   sidebar;
-    LhStartMenu start_menu;
+    /* Phase 3/4/5 Shell Subsystems */
+    LhDesktop       desktop;
+    LhSidebar       sidebar;
+    LhStartMenu     start_menu;
+    LhTrayInfo      tray;
+    LhLogoffDialog  logoff;
+    LhSettingsPanel settings;
+    LhWinFsSearch   winfs;
     /* HUD & status */
     const char *backend_name;
     int       fps;
@@ -117,7 +127,10 @@ typedef struct Compositor {
     int       anim_enabled;
     int       muted;
     int       want_exit;
-    /* input state (main thread) */
+    int       want_lock;
+    int       want_pacing_sync;
+    int       want_taskbar_sync;
+    /* input state */
     int       dragging;
     uint32_t  drag_id;
     int       drag_dx, drag_dy;
@@ -143,7 +156,6 @@ void comp_capture_tick(Compositor *c, DWORD now_ms);
 void comp_tick_anim(Compositor *c, float dt);
 void comp_on_copydata(Compositor *c, const LhSidebarTelemetry *tel);
 
-/* Remote IPC sprites */
 int  comp_remote_create(Compositor *c, const LhMsg *m);
 int  comp_remote_destroy(Compositor *c, uint32_t id);
 int  comp_remote_update(Compositor *c, const LhMsg *m);
@@ -152,7 +164,6 @@ int  comp_remote_show(Compositor *c, const LhMsg *m);
 int  comp_remote_alpha(Compositor *c, const LhMsg *m);
 void comp_remote_drop_owner(Compositor *c, const uint32_t *ids, int n);
 
-/* Input & forwarding (main thread) */
 void comp_mouse_down(Compositor *c, int x, int y);
 void comp_mouse_move(Compositor *c, int x, int y);
 void comp_mouse_up(Compositor *c, int x, int y);
@@ -160,6 +171,7 @@ void comp_mouse_rdown(Compositor *c, int x, int y);
 void comp_mouse_rup(Compositor *c, int x, int y);
 void comp_mouse_wheel(Compositor *c, int x, int y, WPARAM wp);
 void comp_forward_key(Compositor *c, UINT msg, WPARAM wp, LPARAM lp);
+int  comp_on_char(Compositor *c, WPARAM ch);
 int  comp_get_cursor(const Compositor *c);
 
 void comp_cycle_focus(Compositor *c);
@@ -168,6 +180,10 @@ void comp_toggle_hud(Compositor *c);
 void comp_toggle_sidebar(Compositor *c);
 void comp_toggle_anim(Compositor *c);
 void comp_toggle_start_menu(Compositor *c);
+void comp_open_settings(Compositor *c);
+void comp_open_winfs(Compositor *c);
+void comp_open_logoff(Compositor *c);
+int  comp_close_top_modal(Compositor *c);
 int  comp_sprite_count(Compositor *c);
 
 int  comp_build_layers(Compositor *c, LhLayer *out, int max_out);

@@ -9,6 +9,25 @@
 
 static PlexImage g_imgs[PLEX_ASSET_COUNT];
 static PlexImage g_wallpaper;
+static PlexImage g_shell_icons[LH_ICON_SHELL_COUNT];
+static PlexImage g_userpic;
+static const char *g_shell_icon_files[LH_ICON_SHELL_COUNT] = {
+    "assets/icons/computer.bmp",
+    "assets/icons/documents.bmp",
+    "assets/icons/network.bmp",
+    "assets/icons/recycle_empty.bmp",
+    "assets/icons/recycle_full.bmp",
+    "assets/icons/control_panel.bmp",
+    "assets/icons/folder.bmp",
+    "assets/icons/document.bmp",
+    "assets/icons/search.bmp",
+    "assets/icons/run.bmp",
+    "assets/icons/shutdown.bmp",
+    "assets/icons/logoff.bmp",
+    "assets/icons/settings.bmp",
+    "assets/icons/desktop.bmp"
+};
+
 static int       g_loaded_count;
 static char      g_base_dir[MAX_PATH];
 
@@ -141,6 +160,9 @@ int plex_assets_init(void)
             g_loaded_count++;
     }
     load_bmp(PLEX_WALLPAPER_FILE, &g_wallpaper);
+    for (i = 0; i < LH_ICON_SHELL_COUNT; i++)
+        load_bmp(g_shell_icon_files[i], &g_shell_icons[i]);
+    load_bmp("assets/userpics/astronaut.bmp", &g_userpic);
     return g_loaded_count;
 }
 
@@ -153,6 +175,12 @@ void plex_assets_shutdown(void)
     }
     free(g_wallpaper.px);
     memset(&g_wallpaper, 0, sizeof(g_wallpaper));
+    for (i = 0; i < LH_ICON_SHELL_COUNT; i++) {
+        free(g_shell_icons[i].px);
+        memset(&g_shell_icons[i], 0, sizeof(g_shell_icons[i]));
+    }
+    free(g_userpic.px);
+    memset(&g_userpic, 0, sizeof(g_userpic));
     g_loaded_count = 0;
 }
 
@@ -446,4 +474,70 @@ void plex_paint_window_chrome(uint32_t *dst, int fw, int fh,
                         active ? 2 : 1, active ? 2 : 1,
                         active ? PLEX_CAPSHADOW_ACTIVE : PLEX_CAPSHADOW_DEFAULT);
     }
+}
+
+
+int plex_load_bmp_rel(const char *rel_path, PlexImage *out)
+{
+    return load_bmp(rel_path, out);
+}
+
+int plex_set_wallpaper_file(const char *rel_path)
+{
+    PlexImage tmp;
+    if (!rel_path || !rel_path[0]) return 0;
+    if (!load_bmp(rel_path, &tmp)) return 0;
+    free(g_wallpaper.px);
+    g_wallpaper = tmp;
+    return 1;
+}
+
+int plex_set_userpic_file(const char *rel_path)
+{
+    PlexImage tmp;
+    if (!rel_path || !rel_path[0]) return 0;
+    if (!load_bmp(rel_path, &tmp)) return 0;
+    free(g_userpic.px);
+    g_userpic = tmp;
+    return 1;
+}
+
+void plex_blit_bgra_scaled(uint32_t *dst, int dw, int dh,
+                           const uint32_t *src, int sw, int sh,
+                           int dx, int dy, int rw, int rh)
+{
+    int y, x;
+    if (!dst || !src || sw <= 0 || sh <= 0 || rw <= 0 || rh <= 0) return;
+    for (y = 0; y < rh; y++) {
+        int py = dy + y;
+        int sy;
+        if (py < 0 || py >= dh) continue;
+        sy = (y * sh) / rh;
+        if (sy >= sh) sy = sh - 1;
+        for (x = 0; x < rw; x++) {
+            int px = dx + x;
+            int sx;
+            if (px < 0 || px >= dw) continue;
+            sx = (x * sw) / rw;
+            if (sx >= sw) sx = sw - 1;
+            blend_pixel(&dst[py * dw + px], src[sy * sw + sx]);
+        }
+    }
+}
+
+void plex_blit_shell_icon(uint32_t *dst, int dw, int dh, int icon_id, int dx, int dy, int sz)
+{
+    if (icon_id < 0 || icon_id >= LH_ICON_SHELL_COUNT) return;
+    if (!g_shell_icons[icon_id].px) return;
+    plex_blit_bgra_scaled(dst, dw, dh,
+                          g_shell_icons[icon_id].px,
+                          g_shell_icons[icon_id].w,
+                          g_shell_icons[icon_id].h,
+                          dx, dy, sz, sz);
+}
+
+void plex_blit_userpic(uint32_t *dst, int dw, int dh, int dx, int dy, int sz)
+{
+    if (!g_userpic.px) return;
+    plex_blit_bgra_scaled(dst, dw, dh, g_userpic.px, g_userpic.w, g_userpic.h, dx, dy, sz, sz);
 }
