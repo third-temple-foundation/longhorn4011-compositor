@@ -75,6 +75,12 @@ typedef struct LhProtocolEvent {
     uint32_t height;
 } LhProtocolEvent;
 
+typedef enum LhProtocolResizeAction {
+    LH_PROTOCOL_RESIZE_NORMAL = 0,
+    LH_PROTOCOL_RESIZE_MAXIMIZE = 1,
+    LH_PROTOCOL_RESIZE_RESTORE = 2
+} LhProtocolResizeAction;
+
 typedef struct LhProtocolClient {
     int fd;
     int memfd;
@@ -86,6 +92,7 @@ typedef struct LhProtocolClient {
     size_t map_size;
     const uint32_t *pixels;
     unsigned int resize_pending;
+    uint32_t pending_resize_action;
     int32_t pending_x;
     int32_t pending_y;
     uint32_t pending_width;
@@ -128,6 +135,10 @@ int lh_protocol_server_request_resize(LhProtocolServer *server,
                                       uint32_t window_id, int32_t x,
                                       int32_t y, uint32_t width,
                                       uint32_t height);
+int lh_protocol_server_request_toggle_maximize(
+    LhProtocolServer *server, LhCompositor *compositor, uint32_t window_id,
+    int32_t maximize_x, int32_t maximize_y,
+    uint32_t maximize_width, uint32_t maximize_height);
 int lh_protocol_server_send_text(LhProtocolServer *server,
                                  LhCompositor *compositor,
                                  uint32_t codepoint);

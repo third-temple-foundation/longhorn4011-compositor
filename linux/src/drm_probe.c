@@ -1498,6 +1498,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                         &width, &height) == 0) {
                     int64_t title_top = (int64_t)y -
                                         LH_COMPOSITOR_TITLEBAR_HEIGHT;
+                    int64_t maximize_left = (int64_t)x + width - 40;
                     int64_t close_left = (int64_t)x + width - 20;
                     int64_t close_top = (int64_t)y - 19;
                     unsigned int edges = 0;
@@ -1535,6 +1536,22 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
 
                     if (input->pointer_y >= title_top &&
                         input->pointer_y < y) {
+                        if ((int64_t)input->pointer_x >= maximize_left &&
+                            (int64_t)input->pointer_x < maximize_left + 14 &&
+                            (int64_t)input->pointer_y >= close_top &&
+                            input->pointer_y < y - 4) {
+                            uint32_t work_width =
+                                input->compositor->output.width > 16
+                                ? input->compositor->output.width - 16 : 0;
+                            uint32_t work_height =
+                                input->compositor->output.height > 100
+                                ? input->compositor->output.height - 100 : 0;
+                            desktop_button_set_consumed(input, event->code, 1);
+                            (void)lh_protocol_server_request_toggle_maximize(
+                                input->protocol, input->compositor, id,
+                                8, 56, work_width, work_height);
+                            return 0;
+                        }
                         if ((int64_t)input->pointer_x >= close_left &&
                             (int64_t)input->pointer_x < (int64_t)x + width - 4 &&
                             (int64_t)input->pointer_y >= close_top &&

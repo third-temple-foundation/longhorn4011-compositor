@@ -242,7 +242,7 @@ static void draw_titlebar(LhCompositor *c, const LhCompositorWindow *w,
     {
         int64_t text_x = (int64_t)w->x + 8;
         int64_t text_y = frame_top + 8;
-        int64_t text_limit = frame_right - 28;
+        int64_t text_limit = frame_right - 48;
         for (size_t i = 0; w->title[i] && text_x + 5 <= text_limit; ++i) {
             int index = window_glyph_index(w->title[i]);
             if (index >= 0) {
@@ -258,6 +258,47 @@ static void draw_titlebar(LhCompositor *c, const LhCompositorWindow *w,
                 }
             }
             text_x += 6;
+        }
+    }
+
+    {
+        int64_t bx = frame_right - 40;
+        int64_t by = frame_top + 5;
+        uint32_t frame_color = w->maximized
+            ? UINT32_C(0x00d5eeff) : UINT32_C(0x00b8d8ec);
+        uint32_t fill_color = w->maximized
+            ? UINT32_C(0x002d6788) : UINT32_C(0x00213e55);
+
+        for (int64_t py = 0; py < 14; ++py) {
+            for (int64_t px = 0; px < 14; ++px) {
+                uint32_t color =
+                    (px == 0 || py == 0 || px == 13 || py == 13)
+                        ? frame_color : fill_color;
+                draw_titlebar_pixel(c, damage, bx + px, by + py, color);
+            }
+        }
+        if (w->maximized) {
+            for (int64_t i = 0; i < 6; ++i) {
+                draw_titlebar_pixel(c, damage, bx + 4 + i, by + 4,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 4, by + 4 + i,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 9, by + 8 + i,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 4 + i, by + 13,
+                                    UINT32_C(0x00ffffff));
+            }
+        } else {
+            for (int64_t i = 0; i < 6; ++i) {
+                draw_titlebar_pixel(c, damage, bx + 4 + i, by + 4,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 4, by + 4 + i,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 9, by + 4 + i,
+                                    UINT32_C(0x00ffffff));
+                draw_titlebar_pixel(c, damage, bx + 4 + i, by + 9,
+                                    UINT32_C(0x00ffffff));
+            }
         }
     }
 
@@ -707,9 +748,9 @@ int lh_compositor_window_move(LhCompositor *c, uint32_t id,
     return 0;
 }
 
-int lh_compositor_window_resize(LhCompositor *c, uint32_t id,
-                                int32_t x, int32_t y,
-                                uint32_t width, uint32_t height)
+static int resize_window_surface(LhCompositor *c, uint32_t id,
+                                 int32_t x, int32_t y,
+                                 uint32_t width, uint32_t height)
 {
     LhCompositorWindow *window;
     LhSurface replacement = {0};
@@ -754,6 +795,153 @@ int lh_compositor_window_resize(LhCompositor *c, uint32_t id,
     damage_window_bounds(c, window);
     lh_surface_destroy(&previous);
     return 0;
+}
+
+int lh_compositor_window_resize(LhCompositor *c, uint32_t id,
+                                int32_t x, int32_t y,
+                                uint32_t width, uint32_t height)
+{
+    LhCompositorWindow *window = find_window(c, id, NULL);
+    unsigned int was_maximized;
+
+    if (!window) {
+        errno = ENOENT;
+        return -1;
+    }
+    was_maximized = window->maximized;
+    if (resize_window_surface(c, id, x, y, width, height) != 0)
+        return -1;
+    if (was_maximized) {
+        window->maximized = 0;
+        window->restore_x = 0;
+        window->restore_y = 0;
+        window->restore_width = 0;
+        window->restore_height = 0;
+        damage_window_bounds(c, window);
+    }
+    return 0;
+}
+
+int lh_compositor_window_maximize(LhCompositor *c, uint32_t id,
+                                  int32_t x, int32_t y,
+                                  uint32_t width, uint32_t height)
+{
+    LhCompositorWindow *window = find_window(c, id, NULL);
+    int32_t restore_x, restore_y;
+    uint32_t restore_width, restore_height;
+
+    if (!window) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (window->maximized)
+        return 0;
+    if (!width || !height || x < 0 || y < 0 ||
+        (uint64_t)(uint32_t)x + width > c->output.width ||
+        (uint64_t)(uint32_t)y + height > c->output.height) {
+        errno = EINVAL;
+        return -1;
+    }
+    restore_x = window->x;
+    restore_y = window->y;
+    restore_width = window->surface.width;
+    restore_height = window->surface.height;
+    if (resize_window_surface(c, id, x, y, width, height) != 0)
+        return -1;
+
+    window = find_window(c, id, NULL);
+    if (!window) {
+        errno = EFAULT;
+        return -1;
+    }
+    window->restore_x = restore_x;
+    window->restore_y = restore_y;
+    window->restore_width = restore_width;
+    window->restore_height = restore_height;
+    window->maximized = 1;
+    damage_window_bounds(c, window);
+    return 0;
+}
+
+int lh_compositor_window_restore(LhCompositor *c, uint32_t id)
+{
+    LhCompositorWindow *window = find_window(c, id, NULL);
+    int32_t x, y;
+    uint32_t width, height;
+
+    if (!window) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (!window->maximized) {
+        errno = EINVAL;
+        return -1;
+    }
+    x = window->restore_x;
+    y = window->restore_y;
+    width = window->restore_width;
+    height = window->restore_height;
+    if (!width || !height) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (resize_window_surface(c, id, x, y, width, height) != 0)
+        return -1;
+    window = find_window(c, id, NULL);
+    if (!window) {
+        errno = EFAULT;
+        return -1;
+    }
+    window->maximized = 0;
+    window->restore_x = 0;
+    window->restore_y = 0;
+    window->restore_width = 0;
+    window->restore_height = 0;
+    damage_window_bounds(c, window);
+    return 0;
+}
+
+int lh_compositor_window_is_maximized(const LhCompositor *c, uint32_t id)
+{
+    size_t i;
+
+    if (!c || !id) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (i = 0; i < c->window_count; ++i)
+        if (c->windows[i].id == id)
+            return c->windows[i].maximized != 0;
+    errno = ENOENT;
+    return -1;
+}
+
+int lh_compositor_window_get_restore_geometry(
+    const LhCompositor *c, uint32_t id, int32_t *x, int32_t *y,
+    uint32_t *width, uint32_t *height)
+{
+    size_t i;
+
+    if (!c || !id) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (i = 0; i < c->window_count; ++i) {
+        const LhCompositorWindow *window = &c->windows[i];
+        if (window->id != id)
+            continue;
+        if (!window->maximized) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (x) *x = window->restore_x;
+        if (y) *y = window->restore_y;
+        if (width) *width = window->restore_width;
+        if (height) *height = window->restore_height;
+        return 0;
+    }
+    errno = ENOENT;
+    return -1;
 }
 
 int lh_compositor_window_set_visible(LhCompositor *c, uint32_t id, int visible)

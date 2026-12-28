@@ -23,6 +23,11 @@ typedef struct LhCompositorWindow {
     uint8_t opacity;
     uint8_t backdrop_blur_radius;
     uint32_t pixel_format;
+    int32_t restore_x;
+    int32_t restore_y;
+    uint32_t restore_width;
+    uint32_t restore_height;
+    unsigned int maximized;
     char title[LH_COMPOSITOR_TITLE_SIZE];
     LhSurface surface;
 } LhCompositorWindow;
@@ -62,6 +67,15 @@ int lh_compositor_window_move(LhCompositor *compositor, uint32_t id,
 int lh_compositor_window_resize(LhCompositor *compositor, uint32_t id,
                                 int32_t x, int32_t y,
                                 uint32_t width, uint32_t height);
+int lh_compositor_window_maximize(LhCompositor *compositor, uint32_t id,
+                                  int32_t x, int32_t y,
+                                  uint32_t width, uint32_t height);
+int lh_compositor_window_restore(LhCompositor *compositor, uint32_t id);
+int lh_compositor_window_is_maximized(const LhCompositor *compositor,
+                                      uint32_t id);
+int lh_compositor_window_get_restore_geometry(
+    const LhCompositor *compositor, uint32_t id, int32_t *x, int32_t *y,
+    uint32_t *width, uint32_t *height);
 int lh_compositor_window_set_visible(LhCompositor *compositor, uint32_t id,
                                      int visible);
 int lh_compositor_window_raise(LhCompositor *compositor, uint32_t id);

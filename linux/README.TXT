@@ -214,7 +214,9 @@ This takes over one connected DRM output and runs the native software
 scene. ESC dismisses the Start menu or exits, TAB cycles visible windows,
 left click focuses a window, titlebar drag moves application windows,
 edge drag resizes application windows through the shared-surface protocol,
-and the titlebar close control sends a cooperative close request. The
+the titlebar maximize control toggles between the saved window geometry
+and the output work area through the client-owned resize handshake. The
+titlebar close control sends a cooperative close request. The
 Start button opens actions for closing the focused application or
 dismissing the menu.
 A software pointer is drawn over the scene. Run only on the active
