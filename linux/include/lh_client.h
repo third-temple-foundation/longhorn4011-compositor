@@ -3,6 +3,28 @@
 
 #include "lh_protocol.h"
 
+#define LH_CLIPBOARD_MIME_SIZE 128u
+#define LH_CLIPBOARD_MAX_FORMATS 8u
+
+typedef struct LhClipboardData {
+    const char *mime_type;
+    const void *data;
+    size_t length;
+} LhClipboardData;
+
+typedef struct LhClipboardFormat {
+    char mime_type[LH_CLIPBOARD_MIME_SIZE];
+    uint64_t offset;
+    uint64_t length;
+} LhClipboardFormat;
+
+typedef struct LhClipboardOffer {
+    int fd;
+    uint64_t data_size;
+    size_t format_count;
+    LhClipboardFormat formats[LH_CLIPBOARD_MAX_FORMATS];
+} LhClipboardOffer;
+
 typedef struct LhClient {
     int fd;
     int memfd;
@@ -33,6 +55,15 @@ int lh_client_clipboard_set(LhClient *client, const char *text,
                             size_t length);
 int lh_client_clipboard_get(LhClient *client, char *buffer,
                             size_t capacity, size_t *length);
+int lh_client_clipboard_offer_set(LhClient *client,
+                                 const LhClipboardData *formats,
+                                 size_t format_count);
+int lh_client_clipboard_offer_get(LhClient *client,
+                                 LhClipboardOffer *offer);
+int lh_client_clipboard_offer_read(const LhClipboardOffer *offer,
+                                  const char *mime_type, void *buffer,
+                                  size_t capacity, size_t *length);
+void lh_client_clipboard_offer_close(LhClipboardOffer *offer);
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms);
 int lh_client_window_destroy(LhClient *client);

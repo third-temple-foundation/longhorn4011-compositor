@@ -189,6 +189,68 @@ static void protocol_test_child(void)
                                     &text_length) != 0 ||
             text_length != 0 || readback[0] != '\0')
             _exit(32);
+        {
+            static const unsigned char png_data[] = {
+                0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+                0x00, 0xff, 0x7f, 0x42
+            };
+            static const unsigned char binary_data[] = {
+                0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff
+            };
+            static const char rich_text[] = "multiple MIME formats";
+            const LhClipboardData rich_formats[] = {
+                {"text/plain;charset=utf-8", rich_text,
+                 sizeof(rich_text) - 1},
+                {"image/png", png_data, sizeof(png_data)},
+                {"application/octet-stream", binary_data,
+                 sizeof(binary_data)}
+            };
+            LhClipboardOffer offer;
+            unsigned char returned[32];
+            size_t returned_length = 0;
+            uint32_t generation = 0;
+
+            memset(&offer, 0, sizeof(offer));
+            offer.fd = -1;
+            if (lh_client_clipboard_offer_set(
+                    &client, rich_formats,
+                    sizeof(rich_formats) / sizeof(rich_formats[0])) != 0) {
+                fprintf(stderr, "CLIPBOARD_MIME_RED=set errno=%d (%s)\\n",
+                        errno, strerror(errno));
+                _exit(45);
+            }
+            if (protocol_test_wait_clipboard_event(
+                    &peer, 3, &generation) != 0 ||
+                lh_client_clipboard_offer_get(&peer, &offer) != 0 ||
+                offer.format_count != 3 ||
+                offer.data_size != sizeof(rich_text) - 1 +
+                                   sizeof(png_data) + sizeof(binary_data))
+                _exit(46);
+            if (lh_client_clipboard_offer_read(
+                    &offer, "image/png", returned, sizeof(returned),
+                    &returned_length) != 0 ||
+                returned_length != sizeof(png_data) ||
+                memcmp(returned, png_data, sizeof(png_data)) != 0)
+                _exit(47);
+            if (lh_client_clipboard_offer_read(
+                    &offer, "application/octet-stream", returned,
+                    sizeof(returned), &returned_length) != 0 ||
+                returned_length != sizeof(binary_data) ||
+                memcmp(returned, binary_data, sizeof(binary_data)) != 0)
+                _exit(48);
+            if (lh_client_clipboard_offer_read(
+                    &offer, "text/plain;charset=utf-8", returned,
+                    sizeof(returned), &returned_length) != 0 ||
+                returned_length != sizeof(rich_text) - 1 ||
+                memcmp(returned, rich_text, returned_length) != 0)
+                _exit(49);
+            errno = 0;
+            if (lh_client_clipboard_offer_read(
+                    &offer, "text/html", returned, sizeof(returned),
+                    &returned_length) == 0 || errno != ENOENT)
+                _exit(50);
+            lh_client_clipboard_offer_close(&offer);
+        }
         lh_client_close(&peer);
     }
 

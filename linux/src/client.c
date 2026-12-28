@@ -903,3 +903,42 @@ void lh_client_close(LhClient *client)
         (void)lh_client_window_destroy(client);
     client_release_local(client);
 }
+
+int lh_client_clipboard_offer_set(LhClient *client,
+                                 const LhClipboardData *formats,
+                                 size_t format_count)
+{
+    (void)client;
+    (void)formats;
+    (void)format_count;
+    errno = ENOSYS;
+    return -1;
+}
+
+int lh_client_clipboard_offer_get(LhClient *client,
+                                 LhClipboardOffer *offer)
+{
+    (void)client;
+    (void)offer;
+    errno = ENOSYS;
+    return -1;
+}
+
+int lh_client_clipboard_offer_read(const LhClipboardOffer *offer,
+                                  const char *mime_type, void *buffer,
+                                  size_t capacity, size_t *length)
+{
+    (void)offer;
+    (void)mime_type;
+    (void)buffer;
+    (void)capacity;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
+}
+
+void lh_client_clipboard_offer_close(LhClipboardOffer *offer)
+{
+    if (offer)
+        offer->fd = -1;
+}
