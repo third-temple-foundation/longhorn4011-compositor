@@ -2254,7 +2254,9 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[0].y != 56 ||
         protocol.clients[0].output[0].width != 624 ||
         protocol.clients[0].output[0].height != 380 ||
-        !protocol.clients[0].resize_pending)
+        !protocol.clients[0].resize_pending ||
+        protocol.clients[0].pending_resize_action !=
+            LH_PROTOCOL_RESIZE_MAXIMIZE)
         goto done;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
@@ -2263,6 +2265,55 @@ int lh_drm_desktop_input_self_test(void)
         goto done;
 
     protocol.clients[0].resize_pending = 0;
+    protocol.clients[0].pending_x = 0;
+    protocol.clients[0].pending_y = 0;
+    protocol.clients[0].pending_width = 0;
+    /*
+     * Commit the first resize as the client would, then click the same
+     * titlebar control again. The server must request the saved normal
+     * geometry, not the maximize work area a second time.
+     */
+    if (lh_compositor_window_maximize(
+            &compositor, app_id, 8, 56, 624, 380) != 0)
+        goto done;
+    protocol.clients[0].width = 624;
+    protocol.clients[0].height = 380;
+    protocol.clients[0].resize_pending = 0;
+    protocol.clients[0].pending_resize_action = LH_PROTOCOL_RESIZE_NORMAL;
+    protocol.clients[0].pending_x = 0;
+    protocol.clients[0].pending_y = 0;
+    protocol.clients[0].pending_width = 0;
+    protocol.clients[0].pending_height = 0;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+
+    input.pointer_x = 599;
+    input.pointer_y = 44;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[0].output[0].type != LH_PROTOCOL_EVENT ||
+        protocol.clients[0].output[0].event_kind !=
+            LH_PROTOCOL_EVENT_RESIZE ||
+        protocol.clients[0].output[0].x != 300 ||
+        protocol.clients[0].output[0].y != 180 ||
+        protocol.clients[0].output[0].width != 180 ||
+        protocol.clients[0].output[0].height != 140 ||
+        !protocol.clients[0].resize_pending ||
+        protocol.clients[0].pending_resize_action !=
+            LH_PROTOCOL_RESIZE_RESTORE)
+        goto done;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT))
+        goto done;
+    if (lh_compositor_window_restore(&compositor, app_id) != 0)
+        goto done;
+    protocol.clients[0].width = 180;
+    protocol.clients[0].height = 140;
+    protocol.clients[0].resize_pending = 0;
+    protocol.clients[0].pending_resize_action = LH_PROTOCOL_RESIZE_NORMAL;
     protocol.clients[0].pending_x = 0;
     protocol.clients[0].pending_y = 0;
     protocol.clients[0].pending_width = 0;

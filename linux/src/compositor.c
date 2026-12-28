@@ -1449,7 +1449,68 @@ damage_tests_done:
         resize_surface = lh_compositor_window_surface(
             &resize_compositor, resize_id);
         if (!resize_surface || resize_surface->pixels[0] !=
+            UINT32_C(0x00112233) ||
+            lh_compositor_window_is_maximized(
+                &resize_compositor, resize_id) != 0)
+            goto resize_done;
+
+        errno = 0;
+        if (lh_compositor_window_maximize(
+                &resize_compositor, resize_id, 8, 8, 81, 48) == 0 ||
+            errno != EINVAL ||
+            lh_compositor_window_is_maximized(
+                &resize_compositor, resize_id) != 0)
+            goto resize_done;
+
+        if (lh_compositor_window_maximize(
+                &resize_compositor, resize_id, 8, 8, 64, 48) != 0 ||
+            lh_compositor_window_is_maximized(
+                &resize_compositor, resize_id) != 1 ||
+            lh_compositor_window_get_restore_geometry(
+                &resize_compositor, resize_id, &resize_x, &resize_y,
+                &resize_width, &resize_height) != 0 ||
+            resize_x != 9 || resize_y != 11 ||
+            resize_width != 5 || resize_height != 4 ||
+            lh_compositor_window_get_geometry(
+                &resize_compositor, resize_id, &resize_x, &resize_y,
+                &resize_width, &resize_height) != 0 ||
+            resize_x != 8 || resize_y != 8 ||
+            resize_width != 64 || resize_height != 48)
+            goto resize_done;
+        resize_surface = lh_compositor_window_surface(
+            &resize_compositor, resize_id);
+        if (!resize_surface || resize_surface->stride != 64 ||
+            resize_surface->pixels[0] != UINT32_C(0x00112233) ||
+            resize_surface->pixels[1] != UINT32_C(0x00445566) ||
+            resize_surface->pixels[64] != UINT32_C(0x00aabbcc) ||
+            resize_surface->pixels[5] != 0 ||
+            resize_surface->pixels[63] != 0)
+            goto resize_done;
+
+        if (lh_compositor_window_restore(
+                &resize_compositor, resize_id) != 0 ||
+            lh_compositor_window_is_maximized(
+                &resize_compositor, resize_id) != 0 ||
+            lh_compositor_window_get_geometry(
+                &resize_compositor, resize_id, &resize_x, &resize_y,
+                &resize_width, &resize_height) != 0 ||
+            resize_x != 9 || resize_y != 11 ||
+            resize_width != 5 || resize_height != 4)
+            goto resize_done;
+        resize_surface = lh_compositor_window_surface(
+            &resize_compositor, resize_id);
+        if (!resize_surface || resize_surface->pixels[0] !=
             UINT32_C(0x00112233))
+            goto resize_done;
+
+        if (lh_compositor_window_maximize(
+                &resize_compositor, resize_id, 8, 8, 64, 48) != 0 ||
+            lh_compositor_window_resize(
+                &resize_compositor, resize_id, 12, 13, 6, 5) != 0 ||
+            lh_compositor_window_is_maximized(
+                &resize_compositor, resize_id) != 0 ||
+            lh_compositor_window_get_restore_geometry(
+                &resize_compositor, resize_id, NULL, NULL, NULL, NULL) == 0)
             goto resize_done;
         resize_result = 0;
 resize_done:
