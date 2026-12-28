@@ -367,6 +367,12 @@ int lh_protocol_self_test(void)
         }
         if (waitpid(child, &status, WNOHANG) == child) {
             child_done = 1;
+            if (!WIFEXITED(status))
+                fprintf(stderr, "LOCAL_PROTOCOL_CHILD_SIGNAL=%d\n",
+                        WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+            else if (WEXITSTATUS(status) != 0)
+                fprintf(stderr, "LOCAL_PROTOCOL_CHILD_EXIT=%d\n",
+                        WEXITSTATUS(status));
             break;
         }
         (void)nanosleep(&delay, NULL);
