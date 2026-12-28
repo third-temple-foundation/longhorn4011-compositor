@@ -233,8 +233,8 @@ int lh_process_supervisor_shutdown(LhProcessSupervisor *supervisor,
 }
 
 typedef struct ProcessTestExit {
-    pid_t pids[2];
-    int statuses[2];
+    pid_t pids[LH_PROCESS_MAX_CHILDREN + 2u];
+    int statuses[LH_PROCESS_MAX_CHILDREN + 2u];
     unsigned int called;
 } ProcessTestExit;
 
@@ -242,7 +242,7 @@ static void process_test_exit(pid_t pid, int status, void *context)
 {
     ProcessTestExit *result = context;
 
-    if (result->called < 2) {
+    if (result->called < LH_PROCESS_MAX_CHILDREN + 2u) {
         result->pids[result->called] = pid;
         result->statuses[result->called] = status;
     }
@@ -259,7 +259,11 @@ int lh_process_self_test(void)
     char *missing_arguments[] = {
         (char *)"/nonexistent/longhorn-test", NULL
     };
+    char *sleep_arguments[] = {
+        (char *)"/bin/sleep", (char *)"30", NULL
+    };
     unsigned int attempt;
+    size_t i;
     pid_t child;
     int ready_pipe[2] = {-1, -1};
     char ready = 0;
@@ -362,6 +366,43 @@ int lh_process_self_test(void)
         !WIFSIGNALED(exits.statuses[1]) ||
         WTERMSIG(exits.statuses[1]) != SIGKILL)
         goto fail;
+
+    /*
+     * Exercise the exact configured ceiling, reject the next process before
+     * spawning it, then prove normal SIGTERM shutdown reaps every child.
+     */
+    stage = "fill-process-table";
+    for (i = 0; i < LH_PROCESS_MAX_CHILDREN; ++i) {
+        if (lh_process_supervisor_spawn(&supervisor, "/bin/sleep",
+                                        sleep_arguments) != 0)
+            goto fail;
+        if (lh_process_supervisor_count(&supervisor) != i + 1)
+            goto fail;
+    }
+
+    stage = "reject-seventeenth-child";
+    errno = 0;
+    if (lh_process_supervisor_spawn(&supervisor, "/bin/sleep",
+                                    sleep_arguments) == 0 ||
+        errno != EAGAIN ||
+        lh_process_supervisor_count(&supervisor) !=
+            LH_PROCESS_MAX_CHILDREN)
+        goto fail;
+
+    stage = "graceful-term-all-children";
+    if (lh_process_supervisor_shutdown(&supervisor, 1000,
+                                       process_test_exit, &exits) != 0)
+        goto fail;
+    stage = "verify-all-children-reaped";
+    if (lh_process_supervisor_count(&supervisor) != 0 ||
+        exits.called != LH_PROCESS_MAX_CHILDREN + 2u)
+        goto fail;
+    for (i = 2; i < LH_PROCESS_MAX_CHILDREN + 2u; ++i) {
+        if (exits.statuses[i] < 0 ||
+            !WIFSIGNALED(exits.statuses[i]) ||
+            WTERMSIG(exits.statuses[i]) != SIGTERM)
+            goto fail;
+    }
 
     stage = "reject-invalid-grace";
     errno = 0;

@@ -117,8 +117,8 @@ SURFACES
 - server-side titlebars and close controls for application windows
 - cooperative close events delivered to owning client processes
 - Start menu opens, launches the built-in demo client, closes the focused app or dismisses itself
-- at most 16 shell-launched children are tracked by PID and reaped with waitpid(WNOHANG)
-- session shutdown sends SIGTERM, waits a bounded grace period, then sends SIGKILL and reaps remaining children
+- at most 16 shell-launched children are tracked by PID and reaped with waitpid(WNOHANG); a 17th spawn is rejected with EAGAIN
+- session shutdown sends SIGTERM, waits a bounded grace period, then sends SIGKILL and reaps remaining children; tests cover both cooperative SIGTERM and forced SIGKILL paths
 - child launch uses posix_spawn with an absolute sibling executable path; no shell command or PATH expansion is used
 - protocol clients that disconnect are removed by the server; externally launched clients are not owned by the process supervisor
 - Tab cycles visible windows; Escape dismisses the menu before exiting
@@ -132,7 +132,8 @@ software self-tests, including protocol backpressure, client transport,
 damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
 absolute-pointer queue coalescing, dynamic shell work-area maximize/restore input,
 compositor restore-state preservation, end-to-end client resize acknowledgements,
-process spawn/reap, exit-status propagation and bounded TERM-to-KILL shutdown.
+process spawn/reap, exit-status propagation, 16-child capacity boundary, EAGAIN rejection,
+cooperative SIGTERM shutdown and bounded TERM-to-KILL escalation.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Input state tests cover
 multiple keyboards and pointer devices without physical hardware. Decoder state
