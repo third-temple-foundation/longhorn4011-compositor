@@ -25,6 +25,12 @@ int lh_client_set_title(LhClient *client, const char *title);
 int lh_client_set_opacity(LhClient *client, uint32_t opacity);
 int lh_client_set_pixel_format(LhClient *client, uint32_t format);
 int lh_client_move(LhClient *client, int32_t x, int32_t y);
+/* Clipboard text is UTF-8. Get returns ENOSPC and the required byte count
+   when capacity cannot hold the complete text plus its trailing NUL. */
+int lh_client_clipboard_set(LhClient *client, const char *text,
+                            size_t length);
+int lh_client_clipboard_get(LhClient *client, char *buffer,
+                            size_t capacity, size_t *length);
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms);
 int lh_client_window_destroy(LhClient *client);

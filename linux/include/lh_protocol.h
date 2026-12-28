@@ -9,8 +9,9 @@
 #include <sys/types.h>
 
 #define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
-#define LH_PROTOCOL_VERSION 4
+#define LH_PROTOCOL_VERSION 5
 #define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
+#define LH_PROTOCOL_CLIPBOARD_SIZE 4096u /* includes the trailing NUL */
 #define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
 #define LH_PROTOCOL_EVENT_TEXT UINT32_C(0x102)
 #define LH_PROTOCOL_MAX_CLIENTS 16
@@ -27,7 +28,9 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_EVENT = 5,
     LH_PROTOCOL_TITLE = 6,
     LH_PROTOCOL_OPACITY = 7,
-    LH_PROTOCOL_PIXEL_FORMAT = 8
+    LH_PROTOCOL_PIXEL_FORMAT = 8,
+    LH_PROTOCOL_CLIPBOARD_SET = 9,
+    LH_PROTOCOL_CLIPBOARD_GET = 10
 } LhProtocolType;
 
 typedef struct LhProtocolMessage {
@@ -50,6 +53,8 @@ typedef struct LhProtocolMessage {
     char title[LH_PROTOCOL_TITLE_SIZE];
     uint32_t opacity;
     uint32_t pixel_format;
+    uint32_t clipboard_length;
+    char clipboard_text[LH_PROTOCOL_CLIPBOARD_SIZE];
 } LhProtocolMessage;
 
 typedef struct LhProtocolEvent {
@@ -81,6 +86,8 @@ typedef struct LhProtocolServer {
     unsigned int owns_path;
     uint32_t focused_window_id;
     char path[LH_PROTOCOL_PATH_SIZE];
+    size_t clipboard_length;
+    char clipboard_text[LH_PROTOCOL_CLIPBOARD_SIZE];
     LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
 } LhProtocolServer;
 

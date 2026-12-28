@@ -650,6 +650,75 @@ int lh_client_move(LhClient *client, int32_t x, int32_t y)
     return transact(client, &message, -1);
 }
 
+int lh_client_clipboard_set(LhClient *client, const char *text,
+                            size_t length)
+{
+    LhProtocolMessage message;
+
+    if (!client || client->fd < 0 || (length && !text)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (length >= LH_PROTOCOL_CLIPBOARD_SIZE) {
+        errno = E2BIG;
+        return -1;
+    }
+    if (length && memchr(text, '\0', length) != NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_CLIPBOARD_SET;
+    message.window_id = client->window_id;
+    message.clipboard_length = (uint32_t)length;
+    if (length)
+        memcpy(message.clipboard_text, text, length);
+    message.clipboard_text[length] = '\0';
+    return transact(client, &message, -1);
+}
+
+int lh_client_clipboard_get(LhClient *client, char *buffer,
+                            size_t capacity, size_t *length)
+{
+    LhProtocolMessage message;
+    size_t required;
+
+    if (!client || client->fd < 0 || (!buffer && capacity)) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_CLIPBOARD_GET;
+    message.window_id = client->window_id;
+    if (transact(client, &message, -1) != 0)
+        return -1;
+
+    required = message.clipboard_length;
+    if (required >= sizeof(message.clipboard_text) ||
+        message.clipboard_text[required] != '\0' ||
+        memchr(message.clipboard_text, '\0', required) != NULL) {
+        if (client->fd >= 0)
+            close(client->fd);
+        client->fd = -1;
+        errno = EPROTO;
+        return -1;
+    }
+    if (length)
+        *length = required;
+    if (!buffer || capacity <= required) {
+        if (buffer && capacity)
+            buffer[0] = '\0';
+        errno = ENOSPC;
+        return -1;
+    }
+    memcpy(buffer, message.clipboard_text, required + 1);
+    return 0;
+}
+
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms)
 {

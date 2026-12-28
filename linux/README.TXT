@@ -135,8 +135,14 @@ LOCAL APPLICATION PROTOCOL
 The compositor creates:
     $XDG_RUNTIME_DIR/longhorn4011.sock
 
-The protocol uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED checks,
-and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
+Protocol version 5 uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED
+checks and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
+CLIPBOARD_SET and CLIPBOARD_GET exchange validated UTF-8 plain text up to
+4095 bytes. The clipboard is shared by same-UID local clients, including
+connections without a window, and exists for the compositor process lifetime.
+A read into a short buffer fails with ENOSPC and reports the required byte
+length without returning a partial string. Rich MIME offers, ownership
+notifications and persistence are not implemented.
 Server replies and input events use a fixed 32-packet per-client FIFO.
 POLLOUT drains queued packets; at a full queue, each pointer axis coalesces
 within the trailing uninterrupted motion run without crossing key, button,
@@ -156,6 +162,7 @@ Operations:
 - LH_PROTOCOL_EVENT_TEXT carries a Unicode scalar in event.code
 - raw EV_KEY events remain available independently for release and shortcut handling
 - DESTROY the client window
+- CLIPBOARD_SET / CLIPBOARD_GET bounded UTF-8 plain text
 
 The compositor owns titlebars and close controls. Clicking close queues
 LH_PROTOCOL_EVENT_CLOSE to the owning client. The client decides when to
@@ -177,9 +184,11 @@ itself. The desktop wallpaper is a compositor-owned vertical gradient and is
 reconstructed on every damaged region. The taskbar, sidebar and launcher
 use software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
-glass textures, blur and full Plex glass effects. Clipboard and a full application lifecycle manager remain unimplemented.
-The built-in text translator is a fixed US layout; locale layouts and IME
-composition are not implemented.
+glass textures, blur and full Plex glass effects. The clipboard is plain
+UTF-8; rich MIME offers and ownership notifications are not implemented.
+A full application lifecycle manager is also absent. The built-in text
+translator is a fixed US layout; locale layouts and IME composition are not
+implemented.
 NATIVE COMPOSITOR SESSION
 ------------------------
     ./build/lh-linux --run /dev/dri/cardN
@@ -234,8 +243,10 @@ failure or session revocation can prevent restore.
 
 NOT IMPLEMENTED
 ---------------
-- clipboard, text input and application lifecycle manager
-- shell per-pixel glass materials, blur and full Plex glass effects
+- rich MIME clipboard offers, ownership notifications and persistence
+- application lifecycle manager
+- locale keymaps and IME composition
+- shell per-pixel glass materials and full Plex glass textures/effects
 - atomic KMS and multi-output layout
 - GPU acceleration
 - verified hardware operation on a physical DRM/KMS device
@@ -244,7 +255,7 @@ NEXT
 ----
 1. Qualify page-flip, VT release/acquire and restore behavior on physical DRM hardware.
 2. Add atomic KMS and multiple outputs.
-3. Add clipboard, locale keymaps, IME composition and richer Plex glass materials.
+3. Add rich MIME clipboard offers, locale keymaps, IME composition and richer Plex glass materials.
 
 VERIFICATION BOUNDARY
 ---------------------
@@ -252,7 +263,9 @@ CI compiles with strict C11 warnings and runs software-only tests for
 protocol backpressure, client transport, damage bounds, evdev streams,
 compositor scenes, overlapping blits and alternating double-buffer parity.
 The same test suite also runs under AddressSanitizer and
-UndefinedBehaviorSanitizer with leak detection enabled.
+UndefinedBehaviorSanitizer with leak detection enabled. Local protocol tests
+cover UTF-8 validation, atomic rejection of invalid text, the 4095-byte
+boundary, short-buffer handling, clearing and cross-client sharing.
 CI has no physical DRM device and does not prove scanout, VT handoff,
 input hardware behavior, GPU operation or display recovery.
 A successful --run session on a real dedicated VT is required before

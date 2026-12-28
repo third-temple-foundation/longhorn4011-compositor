@@ -14,6 +14,50 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+static int clipboard_utf8_valid(const unsigned char *text, size_t length)
+{
+    size_t i = 0;
+
+    while (i < length) {
+        uint32_t codepoint;
+        uint32_t minimum;
+        unsigned char first = text[i++];
+        size_t continuation, j;
+
+        if (first == 0)
+            return 0;
+        if (first < 0x80)
+            continue;
+        if (first >= 0xc2 && first <= 0xdf) {
+            codepoint = first & 0x1f;
+            minimum = 0x80;
+            continuation = 1;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            codepoint = first & 0x0f;
+            minimum = 0x800;
+            continuation = 2;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            codepoint = first & 0x07;
+            minimum = 0x10000;
+            continuation = 3;
+        } else {
+            return 0;
+        }
+        if (continuation > length - i)
+            return 0;
+        for (j = 0; j < continuation; ++j) {
+            unsigned char next = text[i++];
+            if ((next & 0xc0) != 0x80)
+                return 0;
+            codepoint = (codepoint << 6) | (next & 0x3f);
+        }
+        if (codepoint < minimum || codepoint > 0x10ffff ||
+            (codepoint >= 0xd800 && codepoint <= 0xdfff))
+            return 0;
+    }
+    return 1;
+}
+
 static void client_release(LhProtocolClient *client,
                            LhCompositor *compositor, int close_socket);
 
@@ -694,7 +738,8 @@ static int handle_present(LhProtocolClient *client, LhCompositor *compositor,
                                        message->damage);
 }
 
-static int handle_client_message(LhProtocolClient *client,
+static int handle_client_message(LhProtocolServer *server,
+                                 LhProtocolClient *client,
                                  LhCompositor *compositor)
 {
     LhProtocolMessage message;
@@ -771,6 +816,35 @@ static int handle_client_message(LhProtocolClient *client,
                            message.pixel_format) != 0) {
                 status = -errno;
             }
+        } else if (message.type == LH_PROTOCOL_CLIPBOARD_SET) {
+            if (message.window_id != client->window_id) {
+                status = -EINVAL;
+            } else if (message.clipboard_length >=
+                           sizeof(message.clipboard_text) ||
+                       message.clipboard_text[message.clipboard_length] != '\0' ||
+                       memchr(message.clipboard_text, '\0',
+                              message.clipboard_length) != NULL) {
+                status = -EINVAL;
+            } else if (!clipboard_utf8_valid(
+                           (const unsigned char *)message.clipboard_text,
+                           message.clipboard_length)) {
+                status = -EILSEQ;
+            } else {
+                server->clipboard_length = message.clipboard_length;
+                memcpy(server->clipboard_text, message.clipboard_text,
+                       server->clipboard_length + 1);
+            }
+        } else if (message.type == LH_PROTOCOL_CLIPBOARD_GET) {
+            if (message.window_id != client->window_id) {
+                status = -EINVAL;
+            } else {
+                message.clipboard_length =
+                    (uint32_t)server->clipboard_length;
+                memset(message.clipboard_text, 0,
+                       sizeof(message.clipboard_text));
+                memcpy(message.clipboard_text, server->clipboard_text,
+                       server->clipboard_length + 1);
+            }
         } else if (message.type == LH_PROTOCOL_DESTROY) {
             if (!client->window_id ||
                 message.window_id != client->window_id) {
@@ -795,6 +869,10 @@ static int handle_client_message(LhProtocolClient *client,
         }
     }
 
+    if (message.type != LH_PROTOCOL_CLIPBOARD_GET || status != 0) {
+        message.clipboard_length = 0;
+        memset(message.clipboard_text, 0, sizeof(message.clipboard_text));
+    }
     if (send_reply(client, &message, status, client->window_id) != 0)
         return 1;
     return 0;
@@ -997,7 +1075,7 @@ int lh_protocol_server_dispatch(LhProtocolServer *server,
         if (client->fd < 0)
             continue;
         if (fds[i].revents & POLLIN)
-            close_client = handle_client_message(client, compositor);
+            close_client = handle_client_message(server, client, compositor);
         if (!close_client && client->fd >= 0 &&
             ((fds[i].revents & POLLOUT) || client->output_count) &&
             client_flush_output(client) != 0)

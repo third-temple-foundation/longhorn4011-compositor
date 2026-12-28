@@ -16,6 +16,7 @@
 static void protocol_test_child(void)
 {
     LhClient client;
+    LhClient peer;
     uint32_t x, y;
     int seals;
     LhProtocolEvent event;
@@ -32,6 +33,83 @@ static void protocol_test_child(void)
     if (lh_client_set_pixel_format(&client, LH_PIXEL_FORMAT_ARGB32) != 0 ||
         lh_client_set_pixel_format(&client, 3) != -1)
         _exit(22);
+
+    {
+        static const char local_text[] =
+            "Longhorn clipboard: Thai \xe0\xb8\x97\xe0\xb8\xb4\xe0\xb8\xa7 "
+            "\xf0\x9f\x8c\x8c";
+        static const char shared_text[] = "shared across local clients";
+        static const char invalid_utf8[] = {(char)0xc0, (char)0xaf};
+        static const char embedded_nul[] = {'a', '\0', 'b'};
+        char readback[LH_PROTOCOL_CLIPBOARD_SIZE];
+        char short_buffer[4];
+        char maximum_text[LH_PROTOCOL_CLIPBOARD_SIZE];
+        size_t text_length = 0;
+
+        if (lh_client_clipboard_set(&client, local_text,
+                                    sizeof(local_text) - 1) != 0 ||
+            lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(local_text) - 1 ||
+            memcmp(readback, local_text, text_length + 1) != 0)
+            _exit(25);
+
+        errno = 0;
+        if (lh_client_clipboard_get(&client, short_buffer,
+                                    sizeof(short_buffer), &text_length) != -1 ||
+            errno != ENOSPC || text_length != sizeof(local_text) - 1 ||
+            short_buffer[0] != '\0')
+            _exit(26);
+
+        errno = 0;
+        if (lh_client_clipboard_set(&client, invalid_utf8,
+                                    sizeof(invalid_utf8)) != -1 ||
+            errno != EILSEQ ||
+            lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(local_text) - 1 ||
+            memcmp(readback, local_text, text_length + 1) != 0)
+            _exit(27);
+        errno = 0;
+        if (lh_client_clipboard_set(&client, embedded_nul,
+                                    sizeof(embedded_nul)) != -1 ||
+            errno != EINVAL)
+            _exit(28);
+
+        memset(maximum_text, 'x', sizeof(maximum_text));
+        if (lh_client_clipboard_set(&client, maximum_text,
+                                    sizeof(maximum_text) - 1) != 0 ||
+            lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(maximum_text) - 1 ||
+            readback[text_length] != '\0' ||
+            memcmp(readback, maximum_text, text_length) != 0)
+            _exit(29);
+        errno = 0;
+        if (lh_client_clipboard_set(&client, maximum_text,
+                                    sizeof(maximum_text)) != -1 ||
+            errno != E2BIG)
+            _exit(30);
+
+        if (lh_client_connect(&peer) != 0 ||
+            lh_client_clipboard_get(&peer, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(maximum_text) - 1 ||
+            memcmp(readback, maximum_text, text_length) != 0 ||
+            lh_client_clipboard_set(&peer, shared_text,
+                                    sizeof(shared_text) - 1) != 0 ||
+            lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != sizeof(shared_text) - 1 ||
+            memcmp(readback, shared_text, text_length + 1) != 0)
+            _exit(31);
+        if (lh_client_clipboard_set(&peer, NULL, 0) != 0 ||
+            lh_client_clipboard_get(&client, readback, sizeof(readback),
+                                    &text_length) != 0 ||
+            text_length != 0 || readback[0] != '\0')
+            _exit(32);
+        lh_client_close(&peer);
+    }
 
     seals = fcntl(client.memfd, F_GET_SEALS);
     if (seals < 0 ||
