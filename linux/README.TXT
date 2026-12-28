@@ -164,6 +164,9 @@ Operations:
 - raw EV_KEY events remain available independently for release and shortcut handling
 - DESTROY the client window
 - CLIPBOARD_SET / CLIPBOARD_GET bounded UTF-8 plain text
+- LH_PROTOCOL_EVENT_CLIPBOARD notifies other local clients after a committed
+  clipboard update; event.code is the nonzero generation and event.value is
+  the new UTF-8 byte length. Clients fetch the new payload with CLIPBOARD_GET.
 - LH_PROTOCOL_EVENT_RESIZE asks a client to replace its surface; the client
   acknowledges with LH_PROTOCOL_RESIZE and a new sealed memfd through
   lh_client_window_resize()
@@ -193,9 +196,11 @@ the corresponding local client. The taskbar, sidebar and launcher use
 software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
 glass textures, blur and full Plex glass effects. The clipboard is plain
-UTF-8; rich MIME offers and ownership notifications are not implemented.
-A full application lifecycle manager is also absent. The compositor keeps
-the old surface until the client submits a replacement shared-memory surface
+UTF-8 with cross-client change notifications; rich MIME offers and
+persistence are not implemented. The taskbar handles application window
+activation, minimize and restore; process launch/exit supervision remains
+outside the compositor. The compositor keeps the old surface until the
+client submits a replacement shared-memory surface
 matching the exact pending geometry. Descriptor, byte-size and mapping checks
 complete before the old mapping is released. Client pixels in the overlapping
 rectangle are preserved when the new surface is allocated. The built-in text

@@ -61,6 +61,30 @@ static int clipboard_utf8_valid(const unsigned char *text, size_t length)
 static void client_release(LhProtocolClient *client,
                            LhCompositor *compositor, int close_socket);
 
+static void clipboard_notify_clients(LhProtocolServer *server,
+                                     LhProtocolClient *source)
+{
+    LhProtocolMessage message;
+    size_t i;
+
+    memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
+    message.type = LH_PROTOCOL_EVENT;
+    message.event_kind = LH_PROTOCOL_EVENT_CLIPBOARD;
+    message.event_code = server->clipboard_generation;
+    message.event_value = (int32_t)server->clipboard_length;
+
+    for (i = 0; i < LH_PROTOCOL_MAX_CLIENTS; ++i) {
+        LhProtocolClient *target = &server->clients[i];
+
+        if (target == source || target->fd < 0)
+            continue;
+        message.window_id = target->window_id;
+        (void)client_queue_packet(target, &message);
+    }
+}
+
 static void client_init(LhProtocolClient *client)
 {
     memset(client, 0, sizeof(*client));
@@ -961,6 +985,10 @@ static int handle_client_message(LhProtocolServer *server,
                 server->clipboard_length = message.clipboard_length;
                 memcpy(server->clipboard_text, message.clipboard_text,
                        server->clipboard_length + 1);
+                ++server->clipboard_generation;
+                if (!server->clipboard_generation)
+                    ++server->clipboard_generation;
+                clipboard_notify_clients(server, client);
             }
         } else if (message.type == LH_PROTOCOL_CLIPBOARD_GET) {
             if (message.window_id != client->window_id) {

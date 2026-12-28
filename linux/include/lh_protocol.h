@@ -17,6 +17,7 @@
 #define LH_PROTOCOL_EVENT_CLOSE UINT32_C(0x101)
 #define LH_PROTOCOL_EVENT_TEXT UINT32_C(0x102)
 #define LH_PROTOCOL_EVENT_RESIZE UINT32_C(0x103)
+#define LH_PROTOCOL_EVENT_CLIPBOARD UINT32_C(0x104)
 #define LH_PROTOCOL_MAX_CLIENTS 16
 #define LH_PROTOCOL_OUTPUT_QUEUE 32
 #define LH_PROTOCOL_EVENT_FOCUS UINT32_C(0x100)
@@ -101,6 +102,7 @@ typedef struct LhProtocolServer {
     char path[LH_PROTOCOL_PATH_SIZE];
     size_t clipboard_length;
     char clipboard_text[LH_PROTOCOL_CLIPBOARD_SIZE];
+    uint32_t clipboard_generation;
     LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
 } LhProtocolServer;
 
