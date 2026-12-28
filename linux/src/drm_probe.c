@@ -1179,6 +1179,75 @@ static int desktop_focus_next_application(DesktopInput *input)
     return 0;
 }
 
+static int desktop_get_work_area(const DesktopInput *input,
+                                 int32_t *x, int32_t *y,
+                                 uint32_t *width, uint32_t *height)
+{
+    int32_t topbar_y = 0;
+    int32_t taskbar_y = 0;
+    uint32_t topbar_height = 0;
+    int64_t top_edge = 0;
+    int64_t bottom_edge;
+    int64_t work_top;
+    int64_t work_width;
+    int64_t work_height;
+    uint32_t output_width;
+    uint32_t output_height;
+
+    if (!input || !input->compositor || !x || !y || !width || !height) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    output_width = input->compositor->output.width;
+    output_height = input->compositor->output.height;
+    if (output_width <= 2u * DESKTOP_RESIZE_BORDER || !output_height) {
+        errno = ERANGE;
+        return -1;
+    }
+    bottom_edge = output_height;
+
+    if (input->bar_window) {
+        if (lh_compositor_window_get_geometry(
+                input->compositor, input->bar_window,
+                NULL, &topbar_y, NULL, &topbar_height) != 0 ||
+            topbar_y < 0 || !topbar_height) {
+            errno = EFAULT;
+            return -1;
+        }
+        top_edge = (int64_t)topbar_y + topbar_height;
+    }
+    if (input->taskbar_window) {
+        if (lh_compositor_window_get_geometry(
+                input->compositor, input->taskbar_window,
+                NULL, &taskbar_y, NULL, NULL) != 0 ||
+            taskbar_y < 0) {
+            errno = EFAULT;
+            return -1;
+        }
+        bottom_edge = taskbar_y;
+    }
+
+    work_top = top_edge + LH_COMPOSITOR_TITLEBAR_HEIGHT;
+    work_width = (int64_t)output_width -
+                 2 * DESKTOP_RESIZE_BORDER;
+    work_height = bottom_edge - work_top;
+    if (work_top < 0 || work_top > INT32_MAX ||
+        work_width < LH_PROTOCOL_MIN_WIDTH ||
+        work_height < LH_PROTOCOL_MIN_HEIGHT ||
+        work_width > UINT32_MAX || work_height > UINT32_MAX ||
+        work_top + work_height > output_height) {
+        errno = ERANGE;
+        return -1;
+    }
+
+    *x = DESKTOP_RESIZE_BORDER;
+    *y = (int32_t)work_top;
+    *width = (uint32_t)work_width;
+    *height = (uint32_t)work_height;
+    return 0;
+}
+
 static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
@@ -1540,16 +1609,42 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                             (int64_t)input->pointer_x < maximize_left + 14 &&
                             (int64_t)input->pointer_y >= close_top &&
                             input->pointer_y < y - 4) {
-                            uint32_t work_width =
-                                input->compositor->output.width > 16
-                                ? input->compositor->output.width - 16 : 0;
-                            uint32_t work_height =
-                                input->compositor->output.height > 100
-                                ? input->compositor->output.height - 100 : 0;
+                            int32_t work_x = 0, work_y = 0;
+                            uint32_t work_width = 0, work_height = 0;
+                            int maximized;
+
                             desktop_button_set_consumed(input, event->code, 1);
-                            (void)lh_protocol_server_request_toggle_maximize(
-                                input->protocol, input->compositor, id,
-                                8, 56, work_width, work_height);
+                            maximized = lh_compositor_window_is_maximized(
+                                input->compositor, id);
+                            if (maximized < 0) {
+                                fprintf(stderr,
+                                    "MAXIMIZE_STATE_ERROR=%s\n",
+                                    strerror(errno));
+                                return 0;
+                            }
+                            /*
+                             * Restore uses stored client geometry. It must
+                             * remain possible if shell work-area discovery
+                             * temporarily fails during reconfiguration.
+                             */
+                            if (!maximized &&
+                                desktop_get_work_area(
+                                    input, &work_x, &work_y,
+                                    &work_width, &work_height) != 0) {
+                                fprintf(stderr,
+                                    "MAXIMIZE_WORK_AREA_ERROR=%s\n",
+                                    strerror(errno));
+                                return 0;
+                            }
+                            if (lh_protocol_server_request_toggle_maximize(
+                                    input->protocol, input->compositor, id,
+                                    work_x, work_y,
+                                    work_width, work_height) != 0 &&
+                                errno != EBUSY) {
+                                fprintf(stderr,
+                                    "MAXIMIZE_REQUEST_ERROR=%s\n",
+                                    strerror(errno));
+                            }
                             return 0;
                         }
                         if ((int64_t)input->pointer_x >= close_left &&
@@ -2241,6 +2336,12 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[0].pending_height = 0;
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
+    protocol.clients[0].width = 180;
+    protocol.clients[0].height = 140;
+    if (lh_compositor_window_move(&compositor, input.bar_window, 0, 4) != 0 ||
+        lh_compositor_window_move(&compositor,
+                                  input.taskbar_window, 0, 430) != 0)
+        goto done;
     input.pointer_x = 447;
     input.pointer_y = 168;
     button.value = 1;
@@ -2251,9 +2352,23 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[0].event_kind !=
             LH_PROTOCOL_EVENT_RESIZE ||
         protocol.clients[0].output[0].x != 8 ||
-        protocol.clients[0].output[0].y != 56 ||
+        protocol.clients[0].output[0].y != 60 ||
         protocol.clients[0].output[0].width != 624 ||
-        protocol.clients[0].output[0].height != 380 ||
+        protocol.clients[0].output[0].height != 370 ||
+        !protocol.clients[0].resize_pending ||
+        protocol.clients[0].pending_resize_action !=
+            LH_PROTOCOL_RESIZE_MAXIMIZE)
+        goto done;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1)
+        goto done;
+
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1 ||
         !protocol.clients[0].resize_pending ||
         protocol.clients[0].pending_resize_action !=
             LH_PROTOCOL_RESIZE_MAXIMIZE)
@@ -2274,7 +2389,7 @@ int lh_drm_desktop_input_self_test(void)
      * geometry, not the maximize work area a second time.
      */
     if (lh_compositor_window_maximize(
-            &compositor, app_id, 8, 56, 624, 380) != 0)
+            &compositor, app_id, 8, 60, 624, 370) != 0)
         goto done;
     protocol.clients[0].width = 624;
     protocol.clients[0].height = 380;
@@ -2287,8 +2402,13 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
 
+    /*
+     * A restore must not depend on being able to query the current work area.
+     * An invalid topbar reference simulates shell reconfiguration.
+     */
+    input.bar_window = UINT32_MAX;
     input.pointer_x = 599;
-    input.pointer_y = 44;
+    input.pointer_y = 48;
     button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
@@ -2321,6 +2441,7 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
 
+    input.bar_window = shell.topbar_window;
     button.code = BTN_LEFT;
     input.pointer_x = 465;
     input.pointer_y = 168;

@@ -10,7 +10,7 @@ DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 DIRTY-RECTANGLE DRM SCANOUT COPY WITH PITCH/BOUNDS CHECKS.
 PLEX TOPBAR, DYNAMIC APPLICATION TASKBAR, SIDEBAR, START MENU AND DESKTOP WINDOW.
 TASKBAR ACTIVATION, MINIMIZE, RESTORE AND FOCUS SYNCHRONIZATION.
-DECORATED RESIZABLE CLIENT WINDOWS WITH TITLE AND CLOSE REQUEST DELIVERY.
+DECORATED RESIZABLE CLIENT WINDOWS WITH MAXIMIZE, RESTORE AND CLOSE DELIVERY.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
@@ -124,7 +124,8 @@ BUILD AND TEST
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests, including protocol backpressure, client transport,
 damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
-absolute-pointer queue coalescing and shell/application input routing.
+absolute-pointer queue coalescing, dynamic shell work-area maximize/restore input,
+compositor restore-state preservation and end-to-end client resize acknowledgements.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Input state tests cover
 multiple keyboards and pointer devices without physical hardware. Decoder state

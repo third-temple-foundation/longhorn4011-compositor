@@ -259,6 +259,24 @@ static void protocol_test_child(void)
     if (lh_client_move(&client, 4, 5) != 0)
         _exit(17);
     if (lh_client_poll_event(&client, &event, 1500) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_RESIZE ||
+        event.x != 8 || event.y != 4 ||
+        event.width != 144 || event.height != 112)
+        _exit(41);
+    if (lh_client_window_resize(&client, event.x, event.y,
+                                event.width, event.height) != 0 ||
+        client.width != 144 || client.height != 112)
+        _exit(42);
+    if (lh_client_poll_event(&client, &event, 1500) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_RESIZE ||
+        event.x != 4 || event.y != 5 ||
+        event.width != 96 || event.height != 72)
+        _exit(43);
+    if (lh_client_window_resize(&client, event.x, event.y,
+                                event.width, event.height) != 0 ||
+        client.width != 96 || client.height != 72)
+        _exit(44);
+    if (lh_client_poll_event(&client, &event, 1500) != 1 ||
         event.kind != LH_PROTOCOL_EVENT_CLOSE || event.value != 1)
         _exit(18);
     if (lh_client_window_destroy(&client) != 0)
@@ -285,6 +303,10 @@ int lh_protocol_self_test(void)
     int sent_input = 0;
     int sent_text = 0;
     int sent_resize = 0;
+    int sent_maximize = 0;
+    int saw_maximize = 0;
+    int sent_restore = 0;
+    int saw_restore = 0;
     int sent_close = 0;
     int saw_title = 0;
     int saw_opacity = 0;
@@ -323,7 +345,7 @@ int lh_protocol_self_test(void)
         protocol_test_child();
     }
 
-    for (attempt = 0; attempt < 2000; ++attempt) {
+    for (attempt = 0; attempt < 5000; ++attempt) {
         struct timespec delay = {0, 1000000L};
         int32_t x, y;
         uint32_t width, height;
@@ -347,13 +369,44 @@ int lh_protocol_self_test(void)
                     surface->pixels[71 * surface->stride + 95] ==
                         UINT32_C(0x000abcde))
                     saw_resize = 1;
-                if (x == 4 && y == 5) {
+                if (x == 4 && y == 5 &&
+                    width == 96 && height == 72) {
                     saw_move = 1;
-                    if (!sent_close) {
-                        if (lh_protocol_server_request_close(
-                                &server, &compositor, id) != 0)
+                    if (!sent_maximize) {
+                        if (lh_protocol_server_request_toggle_maximize(
+                                &server, &compositor, id,
+                                8, 4, 144, 112) != 0)
                             goto done;
-                        sent_close = 1;
+                        sent_maximize = 1;
+                    }
+                }
+                {
+                    int maximized = lh_compositor_window_is_maximized(
+                        &compositor, id);
+                    if (maximized < 0)
+                        goto done;
+                    if (maximized) {
+                        saw_maximize = 1;
+                        if (x != 8 || y != 4 ||
+                            width != 144 || height != 112)
+                            goto done;
+                        if (!sent_restore) {
+                            if (lh_protocol_server_request_toggle_maximize(
+                                    &server, &compositor, id,
+                                    8, 4, 144, 112) != 0)
+                                goto done;
+                            sent_restore = 1;
+                        }
+                    } else if (saw_maximize && sent_restore &&
+                               x == 4 && y == 5 &&
+                               width == 96 && height == 72) {
+                        saw_restore = 1;
+                        if (!sent_close) {
+                            if (lh_protocol_server_request_close(
+                                    &server, &compositor, id) != 0)
+                                goto done;
+                            sent_close = 1;
+                        }
                     }
                 }
             }
@@ -423,7 +476,9 @@ int lh_protocol_self_test(void)
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
         !saw_create || !saw_present || !saw_resize || !saw_move ||
-        !sent_input || !sent_text || !sent_resize || !sent_close ||
+        !sent_input || !sent_text || !sent_resize ||
+        !sent_maximize || !saw_maximize ||
+        !sent_restore || !saw_restore || !sent_close ||
         !saw_title || !saw_opacity ||
         !saw_pixel_format || compositor.window_count != 0)
         goto done;
