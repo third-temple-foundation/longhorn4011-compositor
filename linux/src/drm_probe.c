@@ -1833,6 +1833,7 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
 
+    failure_stage = 6;
     button.code = BTN_LEFT;
     input.pointer_x = 20;
     input.pointer_y = 450;
@@ -1842,6 +1843,7 @@ int lh_drm_desktop_input_self_test(void)
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
+    failure_stage = 7;
     input.pointer_x = 320;
     input.pointer_y = 200;
     button.value = 0;
@@ -1849,6 +1851,7 @@ int lh_drm_desktop_input_self_test(void)
         desktop_button_is_consumed(&input, BTN_LEFT))
         goto done;
 
+    failure_stage = 8;
     input.pointer_x = shell.launcher_x + 30;
     input.pointer_y = shell.launcher_y + 110;
     button.value = 1;
@@ -1857,12 +1860,14 @@ int lh_drm_desktop_input_self_test(void)
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
+    failure_stage = 9;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
 
+    failure_stage = 10;
     input.pointer_x = 320;
     input.pointer_y = 200;
     button.value = 1;
@@ -1871,6 +1876,7 @@ int lh_drm_desktop_input_self_test(void)
         desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 1)
         goto done;
+    failure_stage = 11;
     input.pointer_x = 200;
     input.pointer_y = 450;
     button.value = 0;
@@ -1886,6 +1892,7 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[1].event_value != 0)
         goto done;
 
+    failure_stage = 12;
     button.code = BTN_RIGHT;
     input.pointer_x = 320;
     input.pointer_y = 200;
@@ -1893,6 +1900,7 @@ int lh_drm_desktop_input_self_test(void)
     if (desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 3)
         goto done;
+    failure_stage = 13;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 4 ||
@@ -1910,6 +1918,7 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[0].output_count = 0;
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
+    failure_stage = 14;
     button.code = BTN_LEFT;
     input.pointer_x = 476;
     input.pointer_y = 316;
