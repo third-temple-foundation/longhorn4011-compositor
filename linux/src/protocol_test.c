@@ -16,26 +16,56 @@
 static int protocol_test_wait_clipboard_event(
     LhClient *client, size_t expected_length, uint32_t *generation)
 {
+    LhProtocolEvent deferred[16];
     LhProtocolEvent event;
-    size_t attempts;
+    size_t attempts, deferred_count = 0, i;
+    int matched = 0;
+    int saved_error = ETIMEDOUT;
+    size_t capacity = sizeof(client->events) / sizeof(client->events[0]);
 
     for (attempts = 0; attempts < 16; ++attempts) {
         int rc = lh_client_poll_event(client, &event, 1000);
-        if (rc != 1)
-            return -1;
-        if (event.kind != LH_PROTOCOL_EVENT_CLIPBOARD)
-            continue;
-        if (!event.code || event.value < 0 ||
-            (size_t)event.value != expected_length) {
-            errno = EPROTO;
+        if (rc != 1) {
+            saved_error = rc == 0 ? ETIMEDOUT : errno;
+            break;
+        }
+        if (event.kind == LH_PROTOCOL_EVENT_CLIPBOARD) {
+            if (!event.code || event.value < 0 ||
+                (size_t)event.value != expected_length) {
+                saved_error = EPROTO;
+                break;
+            }
+            if (generation)
+                *generation = event.code;
+            matched = 1;
+            break;
+        }
+        if (deferred_count == sizeof(deferred) / sizeof(deferred[0])) {
+            saved_error = ENOBUFS;
+            break;
+        }
+        deferred[deferred_count++] = event;
+    }
+
+    /*
+     * Polling for one event must not consume unrelated focus/input events.
+     * Put them back at the tail in their original order.
+     */
+    for (i = 0; i < deferred_count; ++i) {
+        size_t tail;
+        if (client->event_count >= capacity) {
+            errno = ENOBUFS;
             return -1;
         }
-        if (generation)
-            *generation = event.code;
-        return 0;
+        tail = (client->event_head + client->event_count) % capacity;
+        client->events[tail] = deferred[i];
+        ++client->event_count;
     }
-    errno = ELOOP;
-    return -1;
+    if (!matched) {
+        errno = saved_error;
+        return -1;
+    }
+    return 0;
 }
 
 static void protocol_test_child(void)
