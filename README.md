@@ -12,7 +12,7 @@ Zero external frameworks or runtimes. Links only standard Windows DLLs (`user32`
 4. **240 Hz delta-time D3D9 animations (our own addition):** QPC-timed open/restore fade and scale, minimize/close easing, and velocity-damped 3D tilt while dragging.
 5. **Build 4011 cursors and system sounds:** `.cur` and `.wav` files from `INSTALL.WIM`, played through dynamically loaded `winmm.dll!PlaySoundA`.
 
-<img width="1280" height="698" alt="Longhorn 4011 Plex Desktop Compositor" src="https://github.com/user-attachments/assets/d1740aab-1528-4e7e-a4ee-210eaa18db92" />
+<img width="1280" height="698" alt="Longhorn 4011 Plex Desktop Compositor" src="https://github.com/user-attachments/assets/fd25590b-e41d-4642-8439-ea0afa5f6316" />
 
 ### Showcases
 <table>
