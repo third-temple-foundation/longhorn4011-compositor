@@ -493,7 +493,7 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
                                       (LhRect){0, 0, main_width, main_height});
 
     shell->launcher_x = 12;
-    shell->launcher_y = (int32_t)(height - task_height - 148);
+    shell->launcher_y = (int32_t)(height - task_height - shell->launcher_height);
     shell->launcher_width = 250;
     shell->launcher_height = 184;
     if (create_surface(compositor, shell->launcher_x, shell->launcher_y,
@@ -697,6 +697,20 @@ int lh_shell_self_test(void)
         lh_compositor_hit_test(&compositor, 320, 470) !=
             shell.taskbar_window)
         goto done;
+    {
+        int32_t launcher_y, taskbar_y;
+        uint32_t launcher_height, taskbar_height;
+
+        if (lh_compositor_window_get_geometry(
+                &compositor, shell.launcher_window, NULL, &launcher_y,
+                NULL, &launcher_height) != 0 ||
+            lh_compositor_window_get_geometry(
+                &compositor, shell.taskbar_window, NULL, &taskbar_y,
+                NULL, &taskbar_height) != 0 ||
+            (int64_t)launcher_y + launcher_height != taskbar_y ||
+            taskbar_height != 44)
+            goto done;
+    }
     if (lh_compositor_compose(&compositor) < 1 ||
         compositor.output.pixels[0] == UINT32_C(0x00000000))
         goto done;
