@@ -60,6 +60,8 @@ static int clipboard_utf8_valid(const unsigned char *text, size_t length)
 
 static void client_release(LhProtocolClient *client,
                            LhCompositor *compositor, int close_socket);
+static int client_queue_packet(LhProtocolClient *client,
+                               const LhProtocolMessage *message);
 
 static void clipboard_notify_clients(LhProtocolServer *server,
                                      LhProtocolClient *source)
