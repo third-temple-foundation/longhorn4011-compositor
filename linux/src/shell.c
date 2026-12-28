@@ -213,7 +213,6 @@ static int shell_focus_fallback(LhCompositor *compositor, LhShell *shell)
 static void shell_raise_chrome(LhCompositor *compositor, LhShell *shell)
 {
     (void)lh_compositor_window_raise(compositor, shell->topbar_window);
-    (void)lh_compositor_window_raise(compositor, shell->sidebar_window);
     (void)lh_compositor_window_raise(compositor, shell->taskbar_window);
     if (shell->launcher_visible)
         (void)lh_compositor_window_raise(compositor, shell->launcher_window);

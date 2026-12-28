@@ -1653,7 +1653,6 @@ int lh_drm_desktop_input_self_test(void)
     size_t i;
     unsigned int button_code;
     int result = 1;
-    int failure_stage = 0;
 
     memset(&compositor, 0, sizeof(compositor));
     memset(&shell, 0, sizeof(shell));
@@ -1774,7 +1773,6 @@ int lh_drm_desktop_input_self_test(void)
      * Taskbar buttons minimize the active app and restore it on the next
      * click. Each transition must also update the client's focus state.
      */
-    failure_stage = 1;
     button.code = BTN_LEFT;
     input.pointer_x = 116;
     input.pointer_y = 450;
@@ -1783,7 +1781,6 @@ int lh_drm_desktop_input_self_test(void)
         compositor.focused_id != second_app_id ||
         protocol.focused_window_id != second_app_id)
         goto done;
-    failure_stage = 2;
     {
         size_t app_index;
         unsigned int app_visible = 1;
@@ -1793,14 +1790,12 @@ int lh_drm_desktop_input_self_test(void)
         if (app_visible)
             goto done;
     }
-    failure_stage = 3;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         desktop_button_is_consumed(&input, BTN_LEFT))
         goto done;
     input.pointer_x = 116;
     input.pointer_y = 450;
-    failure_stage = 4;
     button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
         compositor.focused_id != app_id ||
@@ -1815,25 +1810,15 @@ int lh_drm_desktop_input_self_test(void)
         if (!app_visible)
             goto done;
     }
-    failure_stage = 5;
     button.value = 0;
-    {
-        int release_result = desktop_input_event(&button, &input);
-        int consumed_after = desktop_button_is_consumed(&input, BTN_LEFT);
-        int key_down_after = desktop_input_key_is_down(&input, BTN_LEFT);
-        fprintf(stderr,
-                "TASKBAR_RELEASE rc=%d consumed=%d key_down=%d devices=%zu code=%u value=%d\n",
-                release_result, consumed_after, key_down_after,
-                input.device_count, button.code, button.value);
-        if (release_result != 0 || consumed_after)
-            goto done;
-    }
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT))
+        goto done;
     protocol.clients[0].output_head = 0;
     protocol.clients[0].output_count = 0;
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
 
-    failure_stage = 6;
     button.code = BTN_LEFT;
     input.pointer_x = 20;
     input.pointer_y = 450;
@@ -1843,7 +1828,6 @@ int lh_drm_desktop_input_self_test(void)
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
-    failure_stage = 7;
     input.pointer_x = 320;
     input.pointer_y = 200;
     button.value = 0;
@@ -1851,7 +1835,6 @@ int lh_drm_desktop_input_self_test(void)
         desktop_button_is_consumed(&input, BTN_LEFT))
         goto done;
 
-    failure_stage = 8;
     input.pointer_x = shell.launcher_x + 30;
     input.pointer_y = shell.launcher_y + 110;
     button.value = 1;
@@ -1860,14 +1843,12 @@ int lh_drm_desktop_input_self_test(void)
         !desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
-    failure_stage = 9;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         desktop_button_is_consumed(&input, BTN_LEFT) ||
         protocol.clients[0].output_count != 0)
         goto done;
 
-    failure_stage = 10;
     input.pointer_x = 320;
     input.pointer_y = 200;
     button.value = 1;
@@ -1876,7 +1857,6 @@ int lh_drm_desktop_input_self_test(void)
         desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 1)
         goto done;
-    failure_stage = 11;
     input.pointer_x = 200;
     input.pointer_y = 450;
     button.value = 0;
@@ -1892,7 +1872,6 @@ int lh_drm_desktop_input_self_test(void)
         protocol.clients[0].output[1].event_value != 0)
         goto done;
 
-    failure_stage = 12;
     button.code = BTN_RIGHT;
     input.pointer_x = 320;
     input.pointer_y = 200;
@@ -1900,7 +1879,6 @@ int lh_drm_desktop_input_self_test(void)
     if (desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 3)
         goto done;
-    failure_stage = 13;
     button.value = 0;
     if (desktop_input_event(&button, &input) != 0 ||
         protocol.clients[0].output_count != 4 ||
@@ -1918,7 +1896,6 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[0].output_count = 0;
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
-    failure_stage = 14;
     button.code = BTN_LEFT;
     input.pointer_x = 476;
     input.pointer_y = 316;
@@ -2268,8 +2245,6 @@ int lh_drm_desktop_input_self_test(void)
     result = 0;
 
 done:
-    if (result != 0)
-        fprintf(stderr, "DESKTOP_INPUT_FAILURE_STAGE=%d\n", failure_stage);
     lh_protocol_server_close(&protocol, &compositor);
     lh_compositor_destroy(&compositor);
     if (pair[0] >= 0)
