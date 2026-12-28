@@ -1,6 +1,7 @@
 #include "lh_shell.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <string.h>
 
 static const uint8_t font[36][7] = {
