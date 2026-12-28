@@ -2017,7 +2017,7 @@ int lh_drm_desktop_input_self_test(void)
         goto done;
 
     input.pointer_x = shell.launcher_x + 30;
-    input.pointer_y = shell.launcher_y + 110;
+    input.pointer_y = shell.launcher_y + 152;
     button.value = 1;
     if (desktop_input_event(&button, &input) != 0 ||
         shell.launcher_visible ||

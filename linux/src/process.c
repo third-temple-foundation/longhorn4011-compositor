@@ -261,19 +261,24 @@ int lh_process_self_test(void)
     };
     unsigned int attempt;
     pid_t child;
+    int ready_pipe[2] = {-1, -1};
+    char ready = 0;
+    ssize_t ready_count;
     struct sigaction ignore_term;
+    const char *stage = "init";
 
     memset(&exits, 0, sizeof(exits));
     lh_process_supervisor_init(&supervisor);
 
+    stage = "spawn-exit-23";
     if (lh_process_supervisor_spawn(&supervisor, "/bin/sh",
-                                    arguments) != 0) {
-        fprintf(stderr, "PROCESS_SPAWN_ERROR=%s\n", strerror(errno));
-        return 1;
-    }
+                                    arguments) != 0)
+        goto fail;
+    stage = "spawn-count";
     if (lh_process_supervisor_count(&supervisor) != 1)
         goto fail;
 
+    stage = "reap-exit-23";
     for (attempt = 0; attempt < 200; ++attempt) {
         struct timespec delay = {0, 5000000L};
 
@@ -285,12 +290,14 @@ int lh_process_self_test(void)
             break;
         (void)nanosleep(&delay, NULL);
     }
+    stage = "exit-status-23";
     if (exits.called != 1 || exits.statuses[0] < 0 ||
         !WIFEXITED(exits.statuses[0]) ||
         WEXITSTATUS(exits.statuses[0]) != 23 ||
         lh_process_supervisor_count(&supervisor) != 0)
         goto fail;
 
+    stage = "spawn-missing-executable";
     errno = 0;
     if (lh_process_supervisor_spawn(&supervisor,
             "/nonexistent/longhorn-test", missing_arguments) == 0 ||
@@ -298,32 +305,68 @@ int lh_process_self_test(void)
         lh_process_supervisor_count(&supervisor) != 0)
         goto fail;
 
+    stage = "create-readiness-pipe";
+    if (pipe(ready_pipe) != 0)
+        goto fail;
+    stage = "fork-termination-child";
     child = fork();
     if (child < 0)
         goto fail;
     if (child == 0) {
+        char child_ready = 'R';
+
+        close(ready_pipe[0]);
         memset(&ignore_term, 0, sizeof(ignore_term));
         ignore_term.sa_handler = SIG_IGN;
         sigemptyset(&ignore_term.sa_mask);
-        (void)sigaction(SIGTERM, &ignore_term, NULL);
+        if (sigaction(SIGTERM, &ignore_term, NULL) != 0) {
+            child_ready = 'E';
+            (void)write(ready_pipe[1], &child_ready, 1);
+            _exit(126);
+        }
+        if (write(ready_pipe[1], &child_ready, 1) != 1)
+            _exit(125);
+        close(ready_pipe[1]);
         for (;;)
             (void)pause();
     }
+
+    close(ready_pipe[1]);
+    ready_pipe[1] = -1;
+    stage = "wait-child-readiness";
+    do {
+        ready_count = read(ready_pipe[0], &ready, 1);
+    } while (ready_count < 0 && errno == EINTR);
+    close(ready_pipe[0]);
+    ready_pipe[0] = -1;
+    if (ready_count != 1 || ready != 'R') {
+        (void)kill(child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
+            ;
+        goto fail;
+    }
+
+    stage = "track-termination-child";
     if (supervisor_track(&supervisor, child) != 0) {
         (void)kill(child, SIGKILL);
         while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
             ;
         goto fail;
     }
+
+    stage = "bounded-term-to-kill";
     if (lh_process_supervisor_shutdown(&supervisor, 25,
-                                       process_test_exit, &exits) != 0 ||
-        lh_process_supervisor_count(&supervisor) != 0 ||
+                                       process_test_exit, &exits) != 0)
+        goto fail;
+    stage = "verify-kill-and-reap";
+    if (lh_process_supervisor_count(&supervisor) != 0 ||
         exits.called != 2 || exits.pids[1] != child ||
         exits.statuses[1] < 0 ||
         !WIFSIGNALED(exits.statuses[1]) ||
         WTERMSIG(exits.statuses[1]) != SIGKILL)
         goto fail;
 
+    stage = "reject-invalid-grace";
     errno = 0;
     if (lh_process_supervisor_shutdown(&supervisor, 60001,
                                        process_test_exit, &exits) == 0 ||
@@ -332,6 +375,12 @@ int lh_process_self_test(void)
     return 0;
 
 fail:
+    fprintf(stderr, "PROCESS_TEST_FAIL=%s errno=%d (%s)\n",
+            stage, errno, strerror(errno));
+    if (ready_pipe[0] >= 0)
+        close(ready_pipe[0]);
+    if (ready_pipe[1] >= 0)
+        close(ready_pipe[1]);
     (void)lh_process_supervisor_shutdown(&supervisor, 0,
                                          process_test_exit, &exits);
     return 1;
