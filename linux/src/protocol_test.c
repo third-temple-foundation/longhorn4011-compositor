@@ -23,7 +23,7 @@ static void protocol_test_child(void)
 
     if (lh_client_connect(&client) != 0)
         _exit(10);
-    if (lh_client_window_create(&client, 2, 3, 8, 6) != 0)
+    if (lh_client_window_create(&client, 2, 3, 80, 60) != 0)
         _exit(11);
     if (lh_client_set_title(&client, "Protocol Self Test") != 0)
         _exit(19);
@@ -141,6 +141,40 @@ static void protocol_test_child(void)
         event.kind != LH_PROTOCOL_EVENT_TEXT ||
         event.code != UINT32_C(0x1f600) || event.value != 1)
         _exit(24);
+    if (lh_client_poll_event(&client, &event, 1000) != 1 ||
+        event.kind != LH_PROTOCOL_EVENT_RESIZE ||
+        event.x != 2 || event.y != 3 ||
+        event.width != 96 || event.height != 72)
+        _exit(33);
+    {
+        int old_memfd = client.memfd;
+        uint32_t *old_pixels = client.pixels;
+
+        errno = 0;
+        if (lh_client_window_resize(&client, event.x, event.y,
+                                    event.width - 1, event.height) != -1 ||
+            errno != EINVAL || client.memfd != old_memfd ||
+            client.pixels != old_pixels ||
+            client.width != 80 || client.height != 60)
+            _exit(34);
+    }
+    if (lh_client_window_resize(&client, event.x, event.y,
+                                event.width, event.height) != 0 ||
+        client.width != 96 || client.height != 72 ||
+        client.pixels[0] != UINT32_C(0x00123456) ||
+        client.pixels[59 * 96 + 79] != UINT32_C(0x00123456) ||
+        client.pixels[60 * 96 + 80] != 0)
+        _exit(35);
+    seals = fcntl(client.memfd, F_GET_SEALS);
+    if (seals < 0 ||
+        (seals & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) !=
+            (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) ||
+        ftruncate(client.memfd, 0) == 0)
+        _exit(36);
+    client.pixels[71 * client.width + 95] = UINT32_C(0x000abcde);
+    if (lh_client_present(&client,
+                          (LhRect){0, 0, client.width, client.height}) != 0)
+        _exit(37);
     if (lh_client_move(&client, 4, 5) != 0)
         _exit(17);
     if (lh_client_poll_event(&client, &event, 1500) != 1 ||
@@ -165,9 +199,11 @@ int lh_protocol_self_test(void)
     int child_done = 0;
     int saw_create = 0;
     int saw_present = 0;
+    int saw_resize = 0;
     int saw_move = 0;
     int sent_input = 0;
     int sent_text = 0;
+    int sent_resize = 0;
     int sent_close = 0;
     int saw_title = 0;
     int saw_opacity = 0;
@@ -187,7 +223,7 @@ int lh_protocol_self_test(void)
         goto done;
     if (setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0)
         goto done;
-    if (lh_compositor_init(&compositor, 32, 24,
+    if (lh_compositor_init(&compositor, 160, 120,
                            UINT32_C(0x00000000)) != 0)
         goto done;
     if (lh_protocol_server_open(&server) != 0)
@@ -219,8 +255,17 @@ int lh_protocol_self_test(void)
             if (lh_compositor_window_get_geometry(&compositor, id,
                                                   &x, &y, &width,
                                                   &height) == 0) {
-                if (x == 2 && y == 3 && width == 8 && height == 6)
+                if (x == 2 && y == 3 && width == 80 && height == 60)
                     saw_create = 1;
+                if (x == 2 && y == 3 && width == 96 && height == 72 &&
+                    surface &&
+                    surface->pixels[0] == UINT32_C(0x00123456) &&
+                    surface->pixels[59 * surface->stride + 79] ==
+                        UINT32_C(0x00123456) &&
+                    surface->pixels[60 * surface->stride + 80] == 0 &&
+                    surface->pixels[71 * surface->stride + 95] ==
+                        UINT32_C(0x000abcde))
+                    saw_resize = 1;
                 if (x == 4 && y == 5) {
                     saw_move = 1;
                     if (!sent_close) {
@@ -260,8 +305,12 @@ int lh_protocol_self_test(void)
                         lh_protocol_server_send_text(&server, &compositor,
                                                      UINT32_C(0x1f600)) != 0)
                         goto done;
+                    if (lh_protocol_server_request_resize(
+                            &server, &compositor, id, 2, 3, 96, 72) != 0)
+                        goto done;
                     sent_input = 1;
                     sent_text = 1;
+                    sent_resize = 1;
                 }
             }
         }
@@ -286,8 +335,9 @@ int lh_protocol_self_test(void)
         (void)nanosleep(&delay, NULL);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
-        !saw_create || !saw_present || !saw_move || !sent_input ||
-        !sent_text || !sent_close || !saw_title || !saw_opacity ||
+        !saw_create || !saw_present || !saw_resize || !saw_move ||
+        !sent_input || !sent_text || !sent_resize || !sent_close ||
+        !saw_title || !saw_opacity ||
         !saw_pixel_format || compositor.window_count != 0)
         goto done;
 
