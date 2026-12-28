@@ -9,7 +9,10 @@
 #include <sys/types.h>
 
 #define LH_PROTOCOL_MAGIC UINT32_C(0x4c483431)
-#define LH_PROTOCOL_VERSION 5
+#define LH_PROTOCOL_VERSION 6
+#define LH_PROTOCOL_MIME_SIZE 128u
+#define LH_PROTOCOL_CLIPBOARD_MAX_FORMATS 8u
+#define LH_PROTOCOL_CLIPBOARD_MAX_BYTES (16u * 1024u * 1024u)
 #define LH_PROTOCOL_TITLE_SIZE LH_COMPOSITOR_TITLE_SIZE
 #define LH_PROTOCOL_CLIPBOARD_SIZE 4096u /* includes the trailing NUL */
 #define LH_PROTOCOL_MIN_WIDTH 64u
@@ -58,8 +61,9 @@ typedef struct LhProtocolMessage {
     char title[LH_PROTOCOL_TITLE_SIZE];
     uint32_t opacity;
     uint32_t pixel_format;
-    uint32_t clipboard_length;
-    char clipboard_text[LH_PROTOCOL_CLIPBOARD_SIZE];
+    uint32_t clipboard_format_count;
+    uint64_t clipboard_data_size;
+    LhProtocolClipboardFormat clipboard_formats[LH_PROTOCOL_CLIPBOARD_MAX_FORMATS];
 } LhProtocolMessage;
 
 typedef struct LhProtocolEvent {
@@ -74,6 +78,12 @@ typedef struct LhProtocolEvent {
     uint32_t width;
     uint32_t height;
 } LhProtocolEvent;
+
+typedef struct LhProtocolClipboardFormat {
+    char mime[LH_PROTOCOL_MIME_SIZE];
+    uint64_t offset;
+    uint64_t length;
+} LhProtocolClipboardFormat;
 
 typedef enum LhProtocolResizeAction {
     LH_PROTOCOL_RESIZE_NORMAL = 0,
@@ -98,6 +108,7 @@ typedef struct LhProtocolClient {
     uint32_t pending_width;
     uint32_t pending_height;
     LhProtocolMessage output[LH_PROTOCOL_OUTPUT_QUEUE];
+    int output_fd[LH_PROTOCOL_OUTPUT_QUEUE];
     size_t output_head;
     size_t output_count;
 } LhProtocolClient;
@@ -107,8 +118,10 @@ typedef struct LhProtocolServer {
     unsigned int owns_path;
     uint32_t focused_window_id;
     char path[LH_PROTOCOL_PATH_SIZE];
-    size_t clipboard_length;
-    char clipboard_text[LH_PROTOCOL_CLIPBOARD_SIZE];
+    int clipboard_fd;
+    uint64_t clipboard_data_size;
+    uint32_t clipboard_format_count;
+    LhProtocolClipboardFormat clipboard_formats[LH_PROTOCOL_CLIPBOARD_MAX_FORMATS];
     uint32_t clipboard_generation;
     LhProtocolClient clients[LH_PROTOCOL_MAX_CLIENTS];
 } LhProtocolServer;

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <poll.h>
 #include <time.h>
@@ -86,8 +87,8 @@ static int wait_fd(int fd, short events, int64_t deadline)
     }
 }
 
-static int receive_packet(int fd, LhProtocolMessage *message,
-                          int64_t deadline)
+static int receive_packet_fd(int fd, LhProtocolMessage *message,
+                             int64_t deadline, int *received_fd)
 {
     struct iovec vector;
     struct msghdr header;
@@ -98,14 +99,16 @@ static int receive_packet(int fd, LhProtocolMessage *message,
     struct cmsghdr *cmsg;
     ssize_t received;
     unsigned int fd_count = 0;
+    int retained_fd = -1;
+    int ready;
 
-    {
-        int ready = wait_fd(fd, POLLIN, deadline);
-        if (ready <= 0) {
-            if (ready == 0 && deadline >= 0)
-                errno = ETIMEDOUT;
-            return -1;
-        }
+    if (received_fd)
+        *received_fd = -1;
+    ready = wait_fd(fd, POLLIN, deadline);
+    if (ready <= 0) {
+        if (ready == 0 && deadline >= 0)
+            errno = ETIMEDOUT;
+        return -1;
     }
     memset(&header, 0, sizeof(header));
     memset(&control, 0, sizeof(control));
@@ -120,12 +123,10 @@ static int receive_packet(int fd, LhProtocolMessage *message,
     } while (received < 0 && errno == EINTR);
     if (received < 0)
         return -1;
-
     for (cmsg = CMSG_FIRSTHDR(&header); cmsg;
          cmsg = CMSG_NXTHDR(&header, cmsg)) {
         size_t count, i;
         int *fds;
-
         if (cmsg->cmsg_level != SOL_SOCKET ||
             cmsg->cmsg_type != SCM_RIGHTS ||
             cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
@@ -133,16 +134,30 @@ static int receive_packet(int fd, LhProtocolMessage *message,
         count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
         fds = (int *)CMSG_DATA(cmsg);
         for (i = 0; i < count; ++i) {
-            close(fds[i]);
+            if (received_fd && retained_fd < 0)
+                retained_fd = fds[i];
+            else
+                close(fds[i]);
             ++fd_count;
         }
     }
     if (received != (ssize_t)sizeof(*message) ||
-        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || fd_count != 0) {
+        (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) ||
+        fd_count > (received_fd ? 1u : 0u)) {
+        if (retained_fd >= 0)
+            close(retained_fd);
         errno = EPROTO;
         return -1;
     }
+    if (received_fd)
+        *received_fd = retained_fd;
     return 0;
+}
+
+static int receive_packet(int fd, LhProtocolMessage *message,
+                          int64_t deadline)
+{
+    return receive_packet_fd(fd, message, deadline, NULL);
 }
 
 static int queue_event(LhClient *client,
@@ -172,8 +187,8 @@ static int queue_event(LhClient *client,
     return 0;
 }
 
-static int transact(LhClient *client, LhProtocolMessage *message,
-                    int send_fd)
+static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
+                             int send_fd, int *receive_fd)
 {
     struct iovec vector;
     struct msghdr header;
@@ -235,7 +250,9 @@ static int transact(LhClient *client, LhProtocolMessage *message,
     }
 
     for (;;) {
-        if (receive_packet(client->fd, message, deadline) != 0) {
+        int packet_fd = -1;
+        if (receive_packet_fd(client->fd, message, deadline,
+                              &packet_fd) != 0) {
             int saved = errno;
             if (saved == ETIMEDOUT || saved == ECONNRESET ||
                 saved == EPROTO) {
@@ -253,6 +270,13 @@ static int transact(LhClient *client, LhProtocolMessage *message,
             return -1;
         }
         if (message->type == LH_PROTOCOL_EVENT) {
+            if (packet_fd >= 0) {
+                close(packet_fd);
+                close(client->fd);
+                client->fd = -1;
+                errno = EPROTO;
+                return -1;
+            }
             if (message->window_id != client->window_id) {
                 close(client->fd);
                 client->fd = -1;
@@ -268,17 +292,45 @@ static int transact(LhClient *client, LhProtocolMessage *message,
             }
             continue;
         }
-        if (message->type != expected_type) {
+        if (message->type != expected_type ||
+            (packet_fd >= 0 && expected_type != LH_PROTOCOL_CLIPBOARD_GET)) {
+            if (packet_fd >= 0)
+                close(packet_fd);
+            close(client->fd);
+            client->fd = -1;
+            errno = EPROTO;
+            return -1;
+        }
+        if (message->status < 0) {
+            if (packet_fd >= 0)
+                close(packet_fd);
+            errno = -message->status;
+            return -1;
+        }
+        if (expected_type == LH_PROTOCOL_CLIPBOARD_GET && packet_fd < 0) {
+            close(client->fd);
+            client->fd = -1;
+            errno = EPROTO;
+            return -1;
+        }
+        if (message->window_id != client->window_id) {
+            if (packet_fd >= 0)
+                close(packet_fd);
+            close(client->fd);
+            client->fd = -1;
+            errno = EPROTO;
+            return -1;
+        }
+        if (receive_fd)
+            *receive_fd = packet_fd;
+        else if (packet_fd >= 0) {
+            close(packet_fd);
             close(client->fd);
             client->fd = -1;
             errno = EPROTO;
             return -1;
         }
         break;
-    }
-    if (message->status < 0) {
-        errno = -message->status;
-        return -1;
     }
     if ((expected_type == LH_PROTOCOL_CREATE && !message->window_id) ||
         (expected_type == LH_PROTOCOL_DESTROY && message->window_id != 0) ||
@@ -289,6 +341,12 @@ static int transact(LhClient *client, LhProtocolMessage *message,
         return -1;
     }
     return 0;
+}
+
+static int transact(LhClient *client, LhProtocolMessage *message,
+                    int send_fd)
+{
+    return transact_with_fd(client, message, send_fd, NULL);
 }
 
 int lh_client_transport_self_test(void)
@@ -735,74 +793,402 @@ int lh_client_move(LhClient *client, int32_t x, int32_t y)
     return transact(client, &message, -1);
 }
 
-int lh_client_clipboard_set(LhClient *client, const char *text,
-                            size_t length)
+
+static int client_clipboard_mime_token(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '!' || c == '#' ||
+           c == '$' || c == '%' || c == '&' || c == '*' ||
+           c == '+' || c == '-' || c == '.' || c == '^' ||
+           c == '_' || c == 39 || c == 96 || c == '|' || c == '~';
+}
+
+static int client_clipboard_mime_valid(const char *mime)
+{
+    size_t size, slash = SIZE_MAX, semicolon = SIZE_MAX;
+    size_t i, parameter_start;
+
+    if (!mime) {
+        errno = EINVAL;
+        return -1;
+    }
+    size = strnlen(mime, LH_CLIPBOARD_MIME_SIZE);
+    if (size == LH_CLIPBOARD_MIME_SIZE) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (i = 0; i < size; ++i) {
+        unsigned char c = (unsigned char)mime[i];
+        if (c < 0x21 || c > 0x7e) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (c == '/' && semicolon == SIZE_MAX) {
+            if (slash != SIZE_MAX) {
+                errno = EINVAL;
+                return -1;
+            }
+            slash = i;
+        } else if (c == ';' && semicolon == SIZE_MAX) {
+            semicolon = i;
+        }
+    }
+    if (slash == SIZE_MAX || slash == 0 ||
+        slash + 1 >= (semicolon == SIZE_MAX ? size : semicolon)) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (i = 0; i < (semicolon == SIZE_MAX ? size : semicolon); ++i) {
+        if (i != slash && !client_clipboard_mime_token((unsigned char)mime[i])) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    if (semicolon != SIZE_MAX) {
+        parameter_start = semicolon + 1;
+        if (parameter_start == size) {
+            errno = EINVAL;
+            return -1;
+        }
+        for (i = parameter_start; i < size; ++i) {
+            if (mime[i] == ';') {
+                if (i == parameter_start || mime[i - 1] == '=') {
+                    errno = EINVAL;
+                    return -1;
+                }
+                parameter_start = i + 1;
+            } else if (mime[i] == '=') {
+                if (i == parameter_start || i + 1 == size) {
+                    errno = EINVAL;
+                    return -1;
+                }
+            } else if (!client_clipboard_mime_token((unsigned char)mime[i])) {
+                errno = EINVAL;
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int clipboard_pwrite_all(int fd, const void *data,
+                                size_t length, uint64_t offset)
+{
+    const unsigned char *bytes = data;
+    size_t done = 0;
+    while (done < length) {
+        ssize_t n = pwrite(fd, bytes + done, length - done,
+                           (off_t)(offset + done));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            if (n == 0) errno = EIO;
+            return -1;
+        }
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static int clipboard_pread_all(int fd, void *data,
+                               size_t length, uint64_t offset)
+{
+    unsigned char *bytes = data;
+    size_t done = 0;
+    while (done < length) {
+        ssize_t n = pread(fd, bytes + done, length - done,
+                          (off_t)(offset + done));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            if (n == 0) errno = EIO;
+            return -1;
+        }
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static int client_clipboard_offer_validate(const LhClipboardOffer *offer)
+{
+    struct stat st;
+    uint64_t expected = 0;
+    size_t i, j;
+    int seals;
+    const int required = F_SEAL_SHRINK | F_SEAL_GROW |
+                         F_SEAL_WRITE | F_SEAL_SEAL;
+
+    if (!offer || offer->fd < 0 || offer->format_count == 0 ||
+        offer->format_count > LH_CLIPBOARD_MAX_FORMATS ||
+        offer->data_size > LH_PROTOCOL_CLIPBOARD_MAX_BYTES) {
+        errno = EINVAL;
+        return -1;
+    }
+    seals = fcntl(offer->fd, F_GET_SEALS);
+    if (seals < 0)
+        return -1;
+    if ((seals & required) != required) {
+        errno = EPERM;
+        return -1;
+    }
+    if (fstat(offer->fd, &st) != 0)
+        return -1;
+    if (st.st_size < 0 || (uint64_t)st.st_size != offer->data_size) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (i = 0; i < offer->format_count; ++i) {
+        const LhClipboardFormat *format = &offer->formats[i];
+        if (client_clipboard_mime_valid(format->mime_type) != 0)
+            return -1;
+        for (j = 0; j < i; ++j) {
+            if (strcasecmp(format->mime_type,
+                           offer->formats[j].mime_type) == 0) {
+                errno = EEXIST;
+                return -1;
+            }
+        }
+        if (format->offset != expected ||
+            format->offset > offer->data_size ||
+            format->length > offer->data_size - format->offset) {
+            errno = EINVAL;
+            return -1;
+        }
+        expected += format->length;
+    }
+    if (expected != offer->data_size) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+int lh_client_clipboard_offer_set(LhClient *client,
+                                 const LhClipboardData *formats,
+                                 size_t format_count)
 {
     LhProtocolMessage message;
+    uint64_t total = 0;
+    size_t i, j;
+    int fd, saved;
 
-    if (!client || client->fd < 0 || (length && !text)) {
+    if (!client || client->fd < 0 || !formats ||
+        format_count == 0 || format_count > LH_CLIPBOARD_MAX_FORMATS) {
         errno = EINVAL;
         return -1;
     }
-    if (length >= LH_PROTOCOL_CLIPBOARD_SIZE) {
-        errno = E2BIG;
-        return -1;
+    for (i = 0; i < format_count; ++i) {
+        size_t mime_length;
+        if (!formats[i].mime_type ||
+            client_clipboard_mime_valid(formats[i].mime_type) != 0)
+            return -1;
+        mime_length = strlen(formats[i].mime_type);
+        if (mime_length >= LH_CLIPBOARD_MIME_SIZE) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        if (formats[i].length && !formats[i].data) {
+            errno = EINVAL;
+            return -1;
+        }
+        for (j = 0; j < i; ++j) {
+            if (strcasecmp(formats[i].mime_type,
+                           formats[j].mime_type) == 0) {
+                errno = EEXIST;
+                return -1;
+            }
+        }
+        if (formats[i].length > LH_PROTOCOL_CLIPBOARD_MAX_BYTES - total) {
+            errno = E2BIG;
+            return -1;
+        }
+        total += formats[i].length;
     }
-    if (length && memchr(text, '\0', length) != NULL) {
-        errno = EINVAL;
+
+    fd = memfd_create("lh-clipboard", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0)
         return -1;
-    }
+    if (ftruncate(fd, (off_t)total) != 0)
+        goto fail;
     memset(&message, 0, sizeof(message));
-    message.magic = LH_PROTOCOL_MAGIC;
-    message.version = LH_PROTOCOL_VERSION;
     message.type = LH_PROTOCOL_CLIPBOARD_SET;
     message.window_id = client->window_id;
-    message.clipboard_length = (uint32_t)length;
-    if (length)
-        memcpy(message.clipboard_text, text, length);
-    message.clipboard_text[length] = '\0';
-    return transact(client, &message, -1);
+    message.clipboard_format_count = (uint32_t)format_count;
+    message.clipboard_data_size = total;
+    total = 0;
+    for (i = 0; i < format_count; ++i) {
+        LhProtocolClipboardFormat *target = &message.clipboard_formats[i];
+        size_t mime_length = strlen(formats[i].mime_type);
+        memcpy(target->mime, formats[i].mime_type, mime_length + 1);
+        target->offset = total;
+        target->length = formats[i].length;
+        if (formats[i].length &&
+            clipboard_pwrite_all(fd, formats[i].data,
+                                 formats[i].length, total) != 0)
+            goto fail;
+        total += formats[i].length;
+    }
+    if (fcntl(fd, F_ADD_SEALS,
+              F_SEAL_SHRINK | F_SEAL_GROW |
+              F_SEAL_WRITE | F_SEAL_SEAL) != 0)
+        goto fail;
+    if (transact(client, &message, fd) != 0)
+        goto fail;
+    close(fd);
+    return 0;
+
+fail:
+    saved = errno;
+    close(fd);
+    errno = saved;
+    return -1;
+}
+
+int lh_client_clipboard_offer_get(LhClient *client,
+                                 LhClipboardOffer *offer)
+{
+    LhProtocolMessage message;
+    size_t i;
+    int fd = -1;
+    int saved;
+
+    if (!client || client->fd < 0 || !offer) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(offer, 0, sizeof(*offer));
+    offer->fd = -1;
+    memset(&message, 0, sizeof(message));
+    message.type = LH_PROTOCOL_CLIPBOARD_GET;
+    message.window_id = client->window_id;
+    if (transact_with_fd(client, &message, -1, &fd) != 0)
+        return -1;
+    offer->fd = fd;
+    offer->data_size = message.clipboard_data_size;
+    offer->format_count = message.clipboard_format_count;
+    if (offer->format_count > LH_CLIPBOARD_MAX_FORMATS) {
+        lh_client_clipboard_offer_close(offer);
+        errno = EPROTO;
+        return -1;
+    }
+    for (i = 0; i < offer->format_count; ++i) {
+        memcpy(offer->formats[i].mime_type,
+               message.clipboard_formats[i].mime,
+               LH_CLIPBOARD_MIME_SIZE);
+        offer->formats[i].offset = message.clipboard_formats[i].offset;
+        offer->formats[i].length = message.clipboard_formats[i].length;
+    }
+    if (client_clipboard_offer_validate(offer) != 0) {
+        saved = errno;
+        lh_client_clipboard_offer_close(offer);
+        errno = saved;
+        return -1;
+    }
+    return 0;
+}
+
+int lh_client_clipboard_offer_read(const LhClipboardOffer *offer,
+                                  const char *mime_type, void *buffer,
+                                  size_t capacity, size_t *length)
+{
+    size_t i;
+    if (!offer || offer->fd < 0 || !mime_type || !length) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (client_clipboard_offer_validate(offer) != 0)
+        return -1;
+    for (i = 0; i < offer->format_count; ++i) {
+        const LhClipboardFormat *format = &offer->formats[i];
+        if (strcasecmp(format->mime_type, mime_type) != 0)
+            continue;
+        *length = (size_t)format->length;
+        if (capacity < *length || (*length && !buffer)) {
+            errno = capacity < *length ? ENOSPC : EINVAL;
+            return -1;
+        }
+        if (*length &&
+            clipboard_pread_all(offer->fd, buffer, *length,
+                                format->offset) != 0)
+            return -1;
+        return 0;
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+void lh_client_clipboard_offer_close(LhClipboardOffer *offer)
+{
+    if (!offer)
+        return;
+    if (offer->fd >= 0)
+        close(offer->fd);
+    offer->fd = -1;
+    offer->data_size = 0;
+    offer->format_count = 0;
+    memset(offer->formats, 0, sizeof(offer->formats));
+}
+
+int lh_client_clipboard_set(LhClient *client,
+                            const char *text, size_t length)
+{
+    LhClipboardData format;
+    if ((!text && length) || length >= LH_PROTOCOL_CLIPBOARD_SIZE ||
+        (text && memchr(text, '\0', length) != NULL)) {
+        errno = length >= LH_PROTOCOL_CLIPBOARD_SIZE ? EMSGSIZE : EINVAL;
+        return -1;
+    }
+    format.mime_type = "text/plain;charset=utf-8";
+    format.data = text;
+    format.length = length;
+    return lh_client_clipboard_offer_set(client, &format, 1);
 }
 
 int lh_client_clipboard_get(LhClient *client, char *buffer,
                             size_t capacity, size_t *length)
 {
-    LhProtocolMessage message;
-    size_t required;
+    LhClipboardOffer offer;
+    size_t needed = 0;
+    int saved;
 
-    if (!client || client->fd < 0 || (!buffer && capacity)) {
+    if (!length) {
         errno = EINVAL;
         return -1;
     }
-    memset(&message, 0, sizeof(message));
-    message.magic = LH_PROTOCOL_MAGIC;
-    message.version = LH_PROTOCOL_VERSION;
-    message.type = LH_PROTOCOL_CLIPBOARD_GET;
-    message.window_id = client->window_id;
-    if (transact(client, &message, -1) != 0)
+    memset(&offer, 0, sizeof(offer));
+    offer.fd = -1;
+    if (lh_client_clipboard_offer_get(client, &offer) != 0)
         return -1;
-
-    required = message.clipboard_length;
-    if (required >= sizeof(message.clipboard_text) ||
-        message.clipboard_text[required] != '\0' ||
-        memchr(message.clipboard_text, '\0', required) != NULL) {
-        if (client->fd >= 0)
-            close(client->fd);
-        client->fd = -1;
-        errno = EPROTO;
+    if (lh_client_clipboard_offer_read(
+            &offer, "text/plain;charset=utf-8",
+            NULL, 0, &needed) != 0 && errno != ENOSPC) {
+        saved = errno;
+        lh_client_clipboard_offer_close(&offer);
+        errno = saved;
         return -1;
     }
-    if (length)
-        *length = required;
-    if (!buffer || capacity <= required) {
-        if (buffer && capacity)
-            buffer[0] = '\0';
+    *length = needed;
+    if (capacity <= needed || (!buffer && needed)) {
+        lh_client_clipboard_offer_close(&offer);
         errno = ENOSPC;
         return -1;
     }
-    memcpy(buffer, message.clipboard_text, required + 1);
+    if (needed &&
+        lh_client_clipboard_offer_read(
+            &offer, "text/plain;charset=utf-8",
+            buffer, capacity - 1, &needed) != 0) {
+        saved = errno;
+        lh_client_clipboard_offer_close(&offer);
+        errno = saved;
+        return -1;
+    }
+    if (buffer)
+        buffer[needed] = '\0';
+    *length = needed;
+    lh_client_clipboard_offer_close(&offer);
     return 0;
 }
+
 
 int lh_client_poll_event(LhClient *client, LhProtocolEvent *event,
                          int timeout_ms)

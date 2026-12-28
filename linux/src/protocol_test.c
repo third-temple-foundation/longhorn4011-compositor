@@ -182,7 +182,7 @@ static void protocol_test_child(void)
             memcmp(readback, shared_text, text_length + 1) != 0)
             _exit(31);
         if (lh_client_clipboard_set(&peer, NULL, 0) != 0 ||
-            protocol_test_wait_clipboard_event(&client, 0,
+            protocol_test_wait_clipboard_event(&client, 1,
                                                 &second_generation) != 0 ||
             second_generation == first_generation ||
             lh_client_clipboard_get(&client, readback, sizeof(readback),
@@ -205,6 +205,18 @@ static void protocol_test_child(void)
                 {"application/octet-stream", binary_data,
                  sizeof(binary_data)}
             };
+            const LhClipboardData duplicate_formats[] = {
+                {"image/png", png_data, sizeof(png_data)},
+                {"IMAGE/PNG", png_data, sizeof(png_data)}
+            };
+            const LhClipboardData invalid_mime[] = {
+                {"text/plain\\r\\nX-Evil: yes", rich_text,
+                 sizeof(rich_text) - 1}
+            };
+            const LhClipboardData oversized_format[] = {
+                {"application/octet-stream", binary_data,
+                 (size_t)LH_PROTOCOL_CLIPBOARD_MAX_BYTES + 1u}
+            };
             LhClipboardOffer offer;
             unsigned char returned[32];
             size_t returned_length = 0;
@@ -212,6 +224,18 @@ static void protocol_test_child(void)
 
             memset(&offer, 0, sizeof(offer));
             offer.fd = -1;
+            errno = 0;
+            if (lh_client_clipboard_offer_set(
+                    &client, duplicate_formats, 2) == 0 || errno != EEXIST)
+                _exit(52);
+            errno = 0;
+            if (lh_client_clipboard_offer_set(
+                    &client, invalid_mime, 1) == 0 || errno != EINVAL)
+                _exit(53);
+            errno = 0;
+            if (lh_client_clipboard_offer_set(
+                    &client, oversized_format, 1) == 0 || errno != E2BIG)
+                _exit(54);
             if (lh_client_clipboard_offer_set(
                     &client, rich_formats,
                     sizeof(rich_formats) / sizeof(rich_formats[0])) != 0) {
@@ -232,6 +256,13 @@ static void protocol_test_child(void)
                 returned_length != sizeof(png_data) ||
                 memcmp(returned, png_data, sizeof(png_data)) != 0)
                 _exit(47);
+            errno = 0;
+            returned_length = 0;
+            if (lh_client_clipboard_offer_read(
+                    &offer, "image/png", returned, 2,
+                    &returned_length) == 0 ||
+                errno != ENOSPC || returned_length != sizeof(png_data))
+                _exit(51);
             if (lh_client_clipboard_offer_read(
                     &offer, "application/octet-stream", returned,
                     sizeof(returned), &returned_length) != 0 ||

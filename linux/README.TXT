@@ -314,3 +314,17 @@ LICENSE / ASSETS
 The upstream LICENSE does not establish rights to third-party
 Longhorn / Windows assets. Preserve asset provenance separately.
 Do not copy upstream binaries into this Linux port.
+
+CLIPBOARD TRANSPORT
+Rich clipboard protocol v6 uses a manifest of up to 8 MIME types and one
+sealed memfd payload capped at 16 MiB per offer. Each format has a contiguous
+offset and length. SCM_RIGHTS carries the memfd over the local SOCK_SEQPACKET
+connection. The server requires F_SEAL_SHRINK, F_SEAL_GROW, F_SEAL_WRITE and
+F_SEAL_SEAL, verifies file size and manifest bounds, rejects duplicate MIME
+types, and validates UTF-8 text/plain data. The server keeps one immutable
+offer and closes the previous offer on replacement or shutdown. The client
+owns received descriptors and must call lh_client_clipboard_offer_close.
+
+The legacy text clipboard API is preserved as a one-format
+text/plain;charset=utf-8 offer. It retains its 4095-byte text limit. Rich
+clipboard offers support binary MIME payloads up to the protocol cap.
