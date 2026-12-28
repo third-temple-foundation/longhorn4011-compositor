@@ -493,9 +493,9 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
                                       (LhRect){0, 0, main_width, main_height});
 
     shell->launcher_x = 12;
-    shell->launcher_y = (int32_t)(height - task_height - shell->launcher_height);
     shell->launcher_width = 250;
     shell->launcher_height = 184;
+    shell->launcher_y = (int32_t)(height - task_height - shell->launcher_height);
     if (create_surface(compositor, shell->launcher_x, shell->launcher_y,
                        shell->launcher_width, shell->launcher_height,
                        &shell->launcher_window, &surface) != 0)
