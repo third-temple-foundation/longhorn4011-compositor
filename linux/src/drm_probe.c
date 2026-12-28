@@ -1283,6 +1283,7 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
             desktop_key_set_consumed(input, event->code, 1);
             input->key_targets[event->code] = 0;
             (void)desktop_focus_next_application(input);
+            (void)lh_shell_refresh_taskbar(input->compositor, input->shell);
             return 0;
         }
 
@@ -1483,9 +1484,12 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                 int32_t x, y;
                 uint32_t width, height;
 
-                if (lh_compositor_focus(input->compositor, id) == 0)
+                if (lh_compositor_focus(input->compositor, id) == 0) {
+                    (void)lh_shell_refresh_taskbar(input->compositor,
+                                                   input->shell);
                     (void)lh_protocol_server_sync_focus(input->protocol,
                                                         input->compositor);
+                }
                 if (left_button &&
                     lh_compositor_window_get_geometry(
                         input->compositor, id, &x, &y,
@@ -2796,6 +2800,12 @@ int lh_drm_compositor_run(const char *path)
             result = 1;
             break;
         }
+        if (lh_shell_refresh_taskbar(&compositor, &shell) != 0) {
+            perror("refresh Plex taskbar");
+            result = 1;
+            break;
+        }
+        (void)lh_protocol_server_sync_focus(&protocol_server, &compositor);
         if (input_watch_fd >= 0) {
             union {
                 struct inotify_event alignment;

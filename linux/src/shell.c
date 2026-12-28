@@ -111,6 +111,257 @@ static int create_surface(LhCompositor *compositor, int32_t x, int32_t y,
     return 0;
 }
 
+static int shell_window(const LhShell *shell, uint32_t id)
+{
+    return id && (id == shell->topbar_window ||
+                  id == shell->taskbar_window ||
+                  id == shell->sidebar_window ||
+                  id == shell->main_window ||
+                  id == shell->launcher_window);
+}
+
+static const LhCompositorWindow *taskbar_application_at(
+    const LhCompositor *compositor, const LhShell *shell, size_t ordinal)
+{
+    const LhCompositorWindow *selected = NULL;
+    uint32_t previous_id = 0;
+    size_t item;
+
+    for (item = 0; item <= ordinal; ++item) {
+        size_t i;
+        selected = NULL;
+        for (i = 0; i < compositor->window_count; ++i) {
+            const LhCompositorWindow *window = &compositor->windows[i];
+            if (shell_window(shell, window->id) ||
+                window->id <= previous_id)
+                continue;
+            if (!selected || window->id < selected->id)
+                selected = window;
+        }
+        if (!selected)
+            return NULL;
+        previous_id = selected->id;
+    }
+    return selected;
+}
+
+static size_t taskbar_application_count(const LhCompositor *compositor,
+                                        const LhShell *shell)
+{
+    size_t i, count = 0;
+
+    for (i = 0; i < compositor->window_count; ++i)
+        if (!shell_window(shell, compositor->windows[i].id))
+            ++count;
+    return count;
+}
+
+static uint64_t taskbar_hash_byte(uint64_t hash, unsigned char value)
+{
+    return (hash ^ value) * UINT64_C(1099511628211);
+}
+
+static uint64_t taskbar_hash_state(const LhCompositor *compositor,
+                                   const LhShell *shell)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    size_t i;
+
+    hash = taskbar_hash_byte(hash, (unsigned char)shell->taskbar_first);
+    hash = taskbar_hash_byte(hash,
+        (unsigned char)(shell->taskbar_first >> 8));
+    hash = taskbar_hash_byte(hash,
+        (unsigned char)(shell->taskbar_first >> 16));
+    hash = taskbar_hash_byte(hash,
+        (unsigned char)(shell->taskbar_first >> 24));
+    for (i = 0; i < sizeof(compositor->focused_id); ++i)
+        hash = taskbar_hash_byte(hash,
+            (unsigned char)(compositor->focused_id >> (i * 8)));
+    for (i = 0; i < compositor->window_count; ++i) {
+        const LhCompositorWindow *window = &compositor->windows[i];
+        const unsigned char *title;
+        if (shell_window(shell, window->id))
+            continue;
+        hash = taskbar_hash_byte(hash, (unsigned char)window->id);
+        hash = taskbar_hash_byte(hash, (unsigned char)(window->id >> 8));
+        hash = taskbar_hash_byte(hash, (unsigned char)(window->id >> 16));
+        hash = taskbar_hash_byte(hash, (unsigned char)(window->id >> 24));
+        hash = taskbar_hash_byte(hash, (unsigned char)window->visible);
+        for (title = (const unsigned char *)window->title; *title; ++title)
+            hash = taskbar_hash_byte(hash, *title);
+        hash = taskbar_hash_byte(hash, 0);
+    }
+    return hash;
+}
+
+static int shell_focus_fallback(LhCompositor *compositor, LhShell *shell)
+{
+    size_t i;
+
+    for (i = compositor->window_count; i > 0; --i) {
+        const LhCompositorWindow *window = &compositor->windows[i - 1];
+        if (shell_window(shell, window->id) || !window->visible)
+            continue;
+        return lh_compositor_focus(compositor, window->id);
+    }
+    if (shell->main_window)
+        return lh_compositor_focus(compositor, shell->main_window);
+    return 0;
+}
+
+static void shell_raise_chrome(LhCompositor *compositor, LhShell *shell)
+{
+    (void)lh_compositor_window_raise(compositor, shell->topbar_window);
+    (void)lh_compositor_window_raise(compositor, shell->sidebar_window);
+    (void)lh_compositor_window_raise(compositor, shell->taskbar_window);
+    if (shell->launcher_visible)
+        (void)lh_compositor_window_raise(compositor, shell->launcher_window);
+}
+
+static void taskbar_draw_button(LhSurface *surface, uint32_t x,
+                                uint32_t width, const LhCompositorWindow *window,
+                                uint32_t focused_id)
+{
+    char label[24];
+    size_t length = 0;
+    size_t limit = width > 12 ? (width - 12) / 6 : 0;
+    uint32_t top, bottom, foreground;
+
+    if (limit > sizeof(label) - 1)
+        limit = sizeof(label) - 1;
+    if (!window->visible) {
+        top = UINT32_C(0x00303d49);
+        bottom = UINT32_C(0x0019232c);
+        foreground = UINT32_C(0x00889aa6);
+    } else if (window->id == focused_id) {
+        top = UINT32_C(0x007db6d9);
+        bottom = UINT32_C(0x00304f68);
+        foreground = UINT32_C(0x00ffffff);
+    } else {
+        top = UINT32_C(0x005a7b91);
+        bottom = UINT32_C(0x00223749);
+        foreground = UINT32_C(0x00d9e7ef);
+    }
+    gradient(surface, (LhRect){(int32_t)x, 7, width, 30}, top, bottom);
+    (void)lh_surface_fill(surface, (LhRect){(int32_t)x, 7, width, 1},
+                          window->id == focused_id
+                              ? UINT32_C(0x00e7f7ff)
+                              : UINT32_C(0x0094b9cf));
+    if (!window->title[0]) {
+        (void)strcpy(label, "APPLICATION");
+        length = strlen(label);
+    } else {
+        while (length < limit && window->title[length]) {
+            label[length] = window->title[length];
+            ++length;
+        }
+    }
+    label[length] = '\0';
+    text(surface, (int32_t)x + 6, 18, label, foreground);
+}
+
+int lh_shell_refresh_taskbar(LhCompositor *compositor, LhShell *shell)
+{
+    LhSurface *surface;
+    const LhCompositorWindow *focused;
+    size_t app_count, available, slots_fit, slots, shown, i;
+    uint32_t usable_width, button_width;
+    uint32_t page_left, page_right;
+    uint64_t signature;
+
+    if (!compositor || !shell || !shell->taskbar_window ||
+        !compositor->output.pixels) {
+        errno = EINVAL;
+        return -1;
+    }
+    focused = NULL;
+    for (i = 0; i < compositor->window_count; ++i)
+        if (compositor->windows[i].id == compositor->focused_id) {
+            focused = &compositor->windows[i];
+            break;
+        }
+    if (!focused || shell_window(shell, focused->id) || !focused->visible) {
+        if (shell_focus_fallback(compositor, shell) != 0)
+            return -1;
+    }
+
+    app_count = taskbar_application_count(compositor, shell);
+    surface = lh_compositor_window_surface(compositor, shell->taskbar_window);
+    if (!surface) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (!app_count)
+        shell->taskbar_first = 0;
+    if (shell->taskbar_first >= app_count)
+        shell->taskbar_first = app_count ? app_count - 1 : 0;
+
+    signature = taskbar_hash_state(compositor, shell);
+    if (shell->taskbar_signature_valid &&
+        signature == shell->taskbar_signature)
+        return 0;
+
+    gradient(surface, (LhRect){0, 0, surface->width, surface->height},
+             UINT32_C(0x002d4357), UINT32_C(0x000b1520));
+    (void)lh_surface_fill(surface, (LhRect){0, 0, surface->width, 1},
+                          UINT32_C(0x0096c7e0));
+    gradient(surface, (LhRect){12, 7, 92, 30},
+             UINT32_C(0x0068a7d0), UINT32_C(0x00264d6c));
+    (void)lh_surface_fill(surface, (LhRect){12, 7, 92, 1},
+                          UINT32_C(0x00d6f3ff));
+    text(surface, 35, 18, "START", UINT32_C(0x00ffffff));
+
+    usable_width = surface->width > 160 ? surface->width - 160 : 0;
+    available = usable_width;
+    slots_fit = (available + 4u) / 52u;
+    slots = app_count < slots_fit ? app_count : slots_fit;
+    if (slots > 0) {
+        button_width = (usable_width - (uint32_t)(slots - 1) * 4u) /
+                       (uint32_t)slots;
+        if (button_width > 120u)
+            button_width = 120u;
+        shown = app_count - shell->taskbar_first;
+        if (shown > slots)
+            shown = slots;
+        for (i = 0; i < shown; ++i) {
+            const LhCompositorWindow *window =
+                taskbar_application_at(compositor, shell,
+                                       shell->taskbar_first + i);
+            if (!window)
+                break;
+            taskbar_draw_button(surface,
+                112u + (uint32_t)i * (button_width + 4u),
+                button_width, window, compositor->focused_id);
+        }
+    } else {
+        slots = 0;
+        shown = 0;
+        button_width = 0;
+    }
+
+    page_left = surface->width - 42u;
+    page_right = surface->width - 22u;
+    if (shell->taskbar_first > 0) {
+        gradient(surface, (LhRect){(int32_t)page_left, 7, 16, 30},
+                 UINT32_C(0x005b8199), UINT32_C(0x00243e52));
+        text(surface, (int32_t)page_left + 5, 18, "P",
+             UINT32_C(0x00ffffff));
+    }
+    if (shell->taskbar_first + shown < app_count) {
+        gradient(surface, (LhRect){(int32_t)page_right, 7, 16, 30},
+                 UINT32_C(0x005b8199), UINT32_C(0x00243e52));
+        text(surface, (int32_t)page_right + 5, 18, "N",
+             UINT32_C(0x00ffffff));
+    }
+    if (lh_compositor_window_damage(compositor, shell->taskbar_window,
+            (LhRect){0, 0, surface->width, surface->height}) != 0)
+        return -1;
+    shell_raise_chrome(compositor, shell);
+    shell->taskbar_signature = signature;
+    shell->taskbar_signature_valid = 1;
+    return 0;
+}
+
 int lh_shell_create(LhCompositor *compositor, LhShell *shell)
 {
     uint32_t width, height;
@@ -179,7 +430,6 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
     (void)lh_surface_fill(surface, (LhRect){12, 7, 92, 1},
                           UINT32_C(0x00d6f3ff));
     text(surface, 35, 18, "START", UINT32_C(0x00ffffff));
-    text(surface, 122, 18, "LONGHORN 4011", UINT32_C(0x00d8e8f2));
     if (lh_compositor_window_set_opacity(compositor,
             shell->taskbar_window, 224) != 0 ||
         lh_compositor_window_set_backdrop_blur(compositor,
@@ -277,6 +527,9 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
     shell->launcher_visible = 0;
 
     (void)lh_compositor_focus(compositor, shell->main_window);
+    shell->taskbar_signature_valid = 0;
+    if (lh_shell_refresh_taskbar(compositor, shell) != 0)
+        return -1;
     return 0;
 }
 
@@ -297,12 +550,85 @@ int lh_shell_pointer_action(LhCompositor *compositor, LhShell *shell,
 {
     int64_t taskbar_y;
     int64_t menu_right, menu_bottom;
+    size_t app_count, available, slots_fit, slots, shown;
+    uint32_t usable_width, button_width;
 
     if (!compositor || !shell || !shell->launcher_window)
         return LH_SHELL_ACTION_NONE;
+    if (lh_shell_refresh_taskbar(compositor, shell) != 0)
+        return LH_SHELL_ACTION_CONSUMED;
+    shell_raise_chrome(compositor, shell);
     taskbar_y = (int64_t)compositor->output.height - 44;
-    if (x >= 12 && x < 104 && y >= taskbar_y + 7 && y < taskbar_y + 37) {
-        if (shell->launcher_visible) {
+    if (y >= taskbar_y + 7 && y < taskbar_y + 37) {
+        LhSurface *taskbar = lh_compositor_window_surface(
+            compositor, shell->taskbar_window);
+        app_count = taskbar_application_count(compositor, shell);
+        usable_width = taskbar && taskbar->width > 160
+            ? taskbar->width - 160 : 0;
+        available = usable_width;
+        slots_fit = (available + 4u) / 52u;
+        slots = app_count < slots_fit ? app_count : slots_fit;
+        if (slots) {
+            shown = app_count - shell->taskbar_first;
+            if (shown > slots)
+                shown = slots;
+            button_width = (usable_width - (uint32_t)(slots - 1) * 4u) /
+                           (uint32_t)slots;
+            if (button_width > 120u)
+                button_width = 120u;
+            if (x >= (int32_t)(compositor->output.width - 42u) &&
+                x < (int32_t)(compositor->output.width - 26u)) {
+                if (shell->taskbar_first > 0) {
+                    shell->taskbar_first =
+                        shell->taskbar_first > slots
+                            ? shell->taskbar_first - slots : 0;
+                    shell->taskbar_signature_valid = 0;
+                    (void)lh_shell_refresh_taskbar(compositor, shell);
+                }
+                return LH_SHELL_ACTION_CONSUMED;
+            }
+            if (x >= (int32_t)(compositor->output.width - 22u) &&
+                x < (int32_t)(compositor->output.width - 6u)) {
+                if (shell->taskbar_first + shown < app_count) {
+                    shell->taskbar_first += slots;
+                    shell->taskbar_signature_valid = 0;
+                    (void)lh_shell_refresh_taskbar(compositor, shell);
+                }
+                return LH_SHELL_ACTION_CONSUMED;
+            }
+            if (x >= 112) {
+                uint32_t offset = (uint32_t)x - 112u;
+                size_t slot = offset / (button_width + 4u);
+                uint32_t within = offset % (button_width + 4u);
+                if (slot < shown && within < button_width) {
+                    const LhCompositorWindow *window =
+                        taskbar_application_at(compositor, shell,
+                            shell->taskbar_first + slot);
+                    if (window) {
+                        uint32_t id = window->id;
+                        unsigned int visible = window->visible;
+                        if (visible && compositor->focused_id == id) {
+                            if (lh_compositor_window_set_visible(
+                                    compositor, id, 0) != 0)
+                                return LH_SHELL_ACTION_CONSUMED;
+                            (void)shell_focus_fallback(compositor, shell);
+                        } else {
+                            if (!visible &&
+                                lh_compositor_window_set_visible(
+                                    compositor, id, 1) != 0)
+                                return LH_SHELL_ACTION_CONSUMED;
+                            if (lh_compositor_focus(compositor, id) != 0)
+                                return LH_SHELL_ACTION_CONSUMED;
+                        }
+                        shell->taskbar_signature_valid = 0;
+                        (void)lh_shell_refresh_taskbar(compositor, shell);
+                    }
+                    return LH_SHELL_ACTION_CONSUMED;
+                }
+            }
+        }
+        if (x >= 12 && x < 104) {
+            if (shell->launcher_visible) {
             (void)lh_shell_dismiss_launcher(compositor, shell);
         } else {
             if (lh_compositor_window_set_visible(compositor,
@@ -311,8 +637,9 @@ int lh_shell_pointer_action(LhCompositor *compositor, LhShell *shell,
             (void)lh_compositor_window_raise(compositor,
                                              shell->launcher_window);
             shell->launcher_visible = 1;
+            }
+            return LH_SHELL_ACTION_CONSUMED;
         }
-        return LH_SHELL_ACTION_CONSUMED;
     }
     if (!shell->launcher_visible)
         return LH_SHELL_ACTION_NONE;

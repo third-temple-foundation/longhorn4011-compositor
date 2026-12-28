@@ -18,10 +18,14 @@ typedef struct LhShell {
     uint32_t launcher_width;
     uint32_t launcher_height;
     unsigned int launcher_visible;
+    size_t taskbar_first;
+    uint64_t taskbar_signature;
+    unsigned int taskbar_signature_valid;
 } LhShell;
 
 int lh_shell_create(LhCompositor *compositor, LhShell *shell);
 int lh_shell_dismiss_launcher(LhCompositor *compositor, LhShell *shell);
+int lh_shell_refresh_taskbar(LhCompositor *compositor, LhShell *shell);
 int lh_shell_pointer_action(LhCompositor *compositor, LhShell *shell,
                             int32_t x, int32_t y);
 int lh_shell_self_test(void);

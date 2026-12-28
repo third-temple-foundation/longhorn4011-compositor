@@ -8,8 +8,9 @@ DOUBLE-BUFFER EVENT-DRIVEN LEGACY KMS PAGE FLIPS.
 EVDEV DISCOVERY + POLL/READ INPUT BACKEND.
 DAMAGE-DRIVEN XRGB SOFTWARE WINDOW COMPOSITOR.
 DIRTY-RECTANGLE DRM SCANOUT COPY WITH PITCH/BOUNDS CHECKS.
-PLEX TOPBAR, TASKBAR, SIDEBAR, START MENU AND DESKTOP WINDOW.
-DECORATED CLIENT WINDOWS WITH TITLE AND CLOSE REQUEST DELIVERY.
+PLEX TOPBAR, DYNAMIC APPLICATION TASKBAR, SIDEBAR, START MENU AND DESKTOP WINDOW.
+TASKBAR ACTIVATION, MINIMIZE, RESTORE AND FOCUS SYNCHRONIZATION.
+DECORATED RESIZABLE CLIENT WINDOWS WITH TITLE AND CLOSE REQUEST DELIVERY.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
@@ -184,8 +185,12 @@ the focused client. Application surfaces receive an opaque server-side
 titlebar and close control. Close is a cooperative request, not process
 termination. The Start menu can close the focused client and dismiss
 itself. The desktop wallpaper is a compositor-owned vertical gradient and is
-reconstructed on every damaged region. The taskbar, sidebar and launcher
-use software opacity blending over lower scene layers. ARGB32 client
+reconstructed on every damaged region. The taskbar enumerates application
+windows by stable window ID, pages when the screen cannot show every task,
+restores hidden windows, activates visible windows and minimizes the active
+window when its task button is clicked again. Focus transitions are sent to
+the corresponding local client. The taskbar, sidebar and launcher use
+software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
 glass textures, blur and full Plex glass effects. The clipboard is plain
 UTF-8; rich MIME offers and ownership notifications are not implemented.
@@ -203,6 +208,7 @@ NATIVE COMPOSITOR SESSION
 This takes over one connected DRM output and runs the native software
 scene. ESC dismisses the Start menu or exits, TAB cycles visible windows,
 left click focuses a window, titlebar drag moves application windows,
+edge drag resizes application windows through the shared-surface protocol,
 and the titlebar close control sends a cooperative close request. The
 Start button opens actions for closing the focused application or
 dismissing the menu.
@@ -251,7 +257,7 @@ failure or session revocation can prevent restore.
 NOT IMPLEMENTED
 ---------------
 - rich MIME clipboard offers, ownership notifications and persistence
-- application lifecycle manager
+- application process supervision and launch/exit management
 - locale keymaps and IME composition
 - shell per-pixel glass materials and full Plex glass textures/effects
 - atomic KMS and multi-output layout
