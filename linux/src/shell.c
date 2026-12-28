@@ -380,6 +380,54 @@ int lh_shell_self_test(void)
         lh_shell_dismiss_launcher(&compositor, &shell) != 0 ||
         shell.launcher_visible)
         goto done;
+
+    {
+        uint32_t first_id, second_id;
+        uint32_t taskbar_y = compositor.output.height - 44 + 20;
+
+        if (lh_compositor_window_create(&compositor, 140, 120, 80, 60,
+                                        &first_id) != 0 ||
+            lh_compositor_window_set_title(&compositor, first_id,
+                                           "FIRST APP") != 0 ||
+            lh_compositor_window_create(&compositor, 280, 120, 80, 60,
+                                        &second_id) != 0 ||
+            lh_compositor_window_set_title(&compositor, second_id,
+                                           "SECOND APP") != 0 ||
+            lh_compositor_focus(&compositor, first_id) != 0)
+            goto done;
+
+        if (lh_shell_pointer_action(&compositor, &shell, 116,
+                                    (int32_t)taskbar_y) !=
+                LH_SHELL_ACTION_CONSUMED ||
+            compositor.windows[0].id == 0 ||
+            lh_compositor_window_get_geometry(&compositor, first_id,
+                                               NULL, NULL, NULL, NULL) != 0)
+            goto done;
+        {
+            size_t i;
+            unsigned int visible = 1;
+            for (i = 0; i < compositor.window_count; ++i)
+                if (compositor.windows[i].id == first_id)
+                    visible = compositor.windows[i].visible;
+            if (visible || compositor.focused_id != second_id)
+                goto done;
+        }
+        if (lh_shell_pointer_action(&compositor, &shell, 116,
+                                    (int32_t)taskbar_y) !=
+                LH_SHELL_ACTION_CONSUMED ||
+            compositor.focused_id != first_id)
+            goto done;
+        if (lh_shell_pointer_action(&compositor, &shell, 240,
+                                    (int32_t)taskbar_y) !=
+                LH_SHELL_ACTION_CONSUMED ||
+            compositor.focused_id != second_id)
+            goto done;
+        if (lh_shell_pointer_action(&compositor, &shell, 240,
+                                    (int32_t)taskbar_y) !=
+                LH_SHELL_ACTION_CONSUMED ||
+            compositor.focused_id != first_id)
+            goto done;
+    }
     result = 0;
 
 done:
