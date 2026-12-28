@@ -1,4 +1,4 @@
-# Longhorn Build 4011 (6.0.4011.0) Authentic Plex Desktop Shell — Phase 4 & 5 (Experimental)
+# Longhorn Build 4011 (6.0.4011.0) Authentic Plex Desktop Shell — Phase 4 & 5
 
 Pure C99 Win32 desktop shell and out-of-process compositor modeled on our reverse engineering of Windows Longhorn Build 4011 (`DCE.DLL`, `UXDESK.DLL`, `MILRender.dll`, `SHELL32.DLL` ord `#233` / `SidebarData.exe`, `plex.msstyles`, `msgina.dll`, `Microsoft.Windows.Client.dll`, and `WINDOWS\system32\WinFS\schema\*_gen.txt`).
 
@@ -84,12 +84,13 @@ Zero external frameworks or runtimes. Links only standard Windows DLLs (`user32`
     <td width="50%" valign="top">
       <p><strong>Asset &amp; Branch Notes</strong></p>
       <ul>
-        <li>These 5 <code>.bmp</code> captures belong to the Phase 5 workspace (<code>lh_compositor-p5</code>) alongside the 105 extracted Build 4011 assets in <code>assets/</code>.</li>
-        <li>Keep <code>lh_compositor-p5</code> isolated from <code>main</code> (Phase 3 baseline) until Phase 5 build and runtime checks are finalized.</li>
+        <li>These 5 <code>.bmp</code> captures show the Phase 5 build, which uses the 105 extracted Build 4011 assets in <code>assets/</code>.</li>
+        <li>Phase 5 development happens on <code>lh_compositor-p5</code>. As of 2026-12-28, <code>main</code> carries the same source, assets, binaries, and captures.</li>
       </ul>
     </td>
   </tr>
 </table>
+
 ---
 
 ## Quick Start (Windows 11 / PowerShell 5.1)
@@ -143,3 +144,25 @@ Every visual, icon, cursor, and sound asset was extracted directly from our Buil
 
 - **Verified Original 4011 Specs Used:** `DCE.DLL` D3D9 4-vertex quad loop (`Direct3DCreate9(0x1F)`), `MILRender.dll` `CreateDIBSection` + `BitBlt` software fallback, `SHELL32.DLL` ord `#233` / `SidebarData.exe` out-of-process `WM_COPYDATA (0x400)` telemetry, `Microsoft.Windows.Client.dll` verified Sidebar tiles (`ClockTile`, `DigClockTile`, `SearchTile`, `SlideShow`), `plex.msstyles` `NORMALBLUE` metrics/9-slice margins, `msgina.dll` Logoff bitmaps, and `WINDOWS\system32\WinFS\schema\*_gen.txt` table classifications.
 - **Our Own Additions (clearly labeled in Settings & docs):** 240 Hz QPC ease/tilt window animations (original Build 4011 `DCE.DLL` did not yet have animations), optional window shadow toggle, `PW_RENDERFULLCONTENT` live Win32 capture, reversible fullscreen Windows taskbar hiding, persistent `lh_compositor.ini` Properties panel, and pure-C local file indexer modeled on the verified WinFS schema tables (instead of running Yukon SQL Server).
+
+---
+
+## Changelog
+
+### Phase 4 & 5 (2026-12-27)
+
+Changes since the initial commit ([`6228a0a`](https://github.com/third-temple-foundation/longhorn4011-compositor/commit/6228a0af36d2137106ae8fba50adf1697d874440)):
+
+**Added**
+- Properties panel (`F2`) saved to `lh_compositor.ini`: `lh_settings.{c,h}`
+- Desktop icons: `desktop_icons.{c,h}`
+- Tray information: `tray_info.{c,h}`
+- Turn Off / Exit dialog (`Esc`): `logoff_dialog.{c,h}`
+- WinFS schema local search (`Ctrl+F`): `winfs_search.{c,h}`
+- Assets: shell icons, user account pictures, wallpaper set, `msgina.dll` dialog bitmaps, 3D White and Large cursor schemes, and Logoff, Balloon, and Critical Stop sounds
+- Five Phase 5 screen captures
+
+**Updated**
+- Shell and compositor: `compositor.{c,h}`, `main.c`, `start_menu.{c,h}`, `sidebar.{c,h}`
+- Theme and media: `plex_chrome.{c,h}`, `plex_assets_meta.h`, `lh_media.{c,h}`
+- Tooling and output: `extract_plex_assets.py`, `build.bat`, `bin/`
