@@ -1685,6 +1685,56 @@ int lh_drm_desktop_input_self_test(void)
         goto done;
 
     /*
+     * Dragging the lower-right frame edge must produce one resize request,
+     * not mouse-button or pointer-motion input delivered to the application.
+     */
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    button.code = BTN_LEFT;
+    input.pointer_x = 476;
+    input.pointer_y = 316;
+    button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
+        input.drag_id != 0 ||
+        protocol.clients[0].output_count != 0)
+        goto done;
+
+    motion.kind = LH_INPUT_POINTER_REL;
+    motion.code = REL_X;
+    motion.value = 30;
+    if (desktop_input_event(&motion, &input) != 0 ||
+        input.pointer_x != 506 ||
+        protocol.clients[0].output_count != 0)
+        goto done;
+    motion.code = REL_Y;
+    motion.value = 20;
+    if (desktop_input_event(&motion, &input) != 0 ||
+        input.pointer_y != 336 ||
+        protocol.clients[0].output_count != 0)
+        goto done;
+
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[0].output[0].type != LH_PROTOCOL_EVENT ||
+        protocol.clients[0].output[0].event_kind != UINT32_C(0x103) ||
+        protocol.clients[0].output[0].width != 210 ||
+        protocol.clients[0].output[0].height != 160)
+        goto done;
+
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    protocol.clients[1].output_head = 0;
+    protocol.clients[1].output_count = 0;
+    input.pointer_x = 320;
+    input.pointer_y = 200;
+    button.value = 1;
+
+    /*
      * A button release must return to the client that received its press,
      * even if keyboard focus changes while the physical button is held.
      */
