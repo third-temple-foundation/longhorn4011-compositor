@@ -4,6 +4,16 @@ Pure C99 Win32 desktop shell and out-of-process compositor modeled on our revers
 
 Zero external frameworks or runtimes. Links only standard Windows DLLs (`user32`, `gdi32`, `kernel32`, `shell32`, `advapi32`), with `d3d9.dll`, `dwmapi.dll`, `winmm.dll`, and `wininet.dll` loaded dynamically via `LoadLibraryA`.
 
+## What's Inside
+
+1. **Real Win32 input forwarding, auto-clamp, and 4-edge resize:** click, type, right-click, and scroll inside live captured windows (`PostMessageW`), resize from any edge or corner (synced back via `SetWindowPos`), with captured windows kept inside the workspace.
+2. **Longhorn Sidebar (`RSF1` PNGs + `lh_sidebardata.exe`):** rendered from 9 `RSF1` BLOB PNGs from `plex.msstyles`, including the bull-head analog clock (`res 353`) and glass overlay (`res 354`). CPU %, RAM %, uptime, and `%USERPROFILE%\Desktop` files are pushed every second by `bin\lh_sidebardata.exe` over `WM_COPYDATA` (`dwData = 0x400`), matching `SHELL32.DLL` ord `#233`.
+3. **Plex Start Menu and real app icons (`HICON`):** built from `plex.msstyles` `NORMALBLUE` `StartPanel` bitmaps, shows your Windows username, launches real apps (PowerShell, cmd, Notepad, Explorer, Calculator), and extracts 16x16 icons with two-pass alpha recovery for titlebars and taskbar buttons.
+4. **240 Hz delta-time D3D9 animations (our own addition):** QPC-timed open/restore fade and scale, minimize/close easing, and velocity-damped 3D tilt while dragging.
+5. **Build 4011 cursors and system sounds:** `.cur` and `.wav` files from `INSTALL.WIM`, played through dynamically loaded `winmm.dll!PlaySoundA`.
+
+<img width="1280" height="698" alt="Longhorn 4011 Plex Desktop Compositor" src="https://github.com/user-attachments/assets/d1740aab-1528-4e7e-a4ee-210eaa18db92" />
+
 ### Showcases
 <table>
   <tr>
