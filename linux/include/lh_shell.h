@@ -6,6 +6,7 @@
 #define LH_SHELL_ACTION_NONE 0
 #define LH_SHELL_ACTION_CONSUMED 1
 #define LH_SHELL_ACTION_CLOSE_FOCUSED 2
+#define LH_SHELL_ACTION_LAUNCH_DEMO 3
 
 typedef struct LhShell {
     uint32_t topbar_window;

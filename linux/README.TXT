@@ -14,6 +14,8 @@ DECORATED RESIZABLE CLIENT WINDOWS WITH MAXIMIZE, RESTORE AND CLOSE DELIVERY.
 LOCAL SOCK_SEQPACKET + MEMFD APPLICATION SURFACES.
 MINIMAL INTERACTIVE DRM SESSION VIA --run.
 VT RELEASE/ACQUIRE HANDOFF; EVDEV HOTPLUG RESCAN.
+BUILT-IN START MENU LAUNCHES THE SIBLING lh-demo CLIENT WITHOUT A SHELL.
+TRACKED CHILD PIDS ARE REAPED AND TERMINATED WITH A BOUNDED TERM/KILL SHUTDOWN.
 
 GOAL
 ----
@@ -114,7 +116,11 @@ SURFACES
 - fixed 64-window scene limit; up to 16 same-UID local clients
 - server-side titlebars and close controls for application windows
 - cooperative close events delivered to owning client processes
-- Start menu opens, dismisses and requests close for focused applications
+- Start menu opens, launches the built-in demo client, closes the focused app or dismisses itself
+- at most 16 shell-launched children are tracked by PID and reaped with waitpid(WNOHANG)
+- session shutdown sends SIGTERM, waits a bounded grace period, then sends SIGKILL and reaps remaining children
+- child launch uses posix_spawn with an absolute sibling executable path; no shell command or PATH expansion is used
+- protocol clients that disconnect are removed by the server; externally launched clients are not owned by the process supervisor
 - Tab cycles visible windows; Escape dismisses the menu before exiting
 
 BUILD AND TEST
@@ -125,7 +131,8 @@ Strict C11 warnings are errors. CI installs libdrm-dev and runs the
 software self-tests, including protocol backpressure, client transport,
 damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
 absolute-pointer queue coalescing, dynamic shell work-area maximize/restore input,
-compositor restore-state preservation and end-to-end client resize acknowledgements.
+compositor restore-state preservation, end-to-end client resize acknowledgements,
+process spawn/reap, exit-status propagation and bounded TERM-to-KILL shutdown.
 A second clean build runs the same suite under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Input state tests cover
 multiple keyboards and pointer devices without physical hardware. Decoder state
@@ -174,7 +181,9 @@ Operations:
 
 The compositor owns titlebars and close controls. Clicking close queues
 LH_PROTOCOL_EVENT_CLOSE to the owning client. The client decides when to
-release its surface and process resources; the compositor does not kill it.
+release its surface and exit; a close request is cooperative. The session
+supervisor only controls children launched by the Start Menu and terminates
+those children during compositor shutdown. External clients are not killed.
 
 Limits: 16 clients, one window per client, 64 MiB per surface.
 The server copies only the submitted damage rectangle into its owned
@@ -187,8 +196,9 @@ Run the sample client from another terminal on the same user session:
 The server sends focus transitions and normalized key/pointer events to
 the focused client. Application surfaces receive an opaque server-side
 titlebar and close control. Close is a cooperative request, not process
-termination. The Start menu can close the focused client and dismiss
-itself. The desktop wallpaper is a compositor-owned vertical gradient and is
+termination. The Start menu can launch the built-in demo client, close the focused
+client and dismiss itself. Application children are tracked by PID; exited
+children are reaped without blocking the display loop. The desktop wallpaper is a compositor-owned vertical gradient and is
 reconstructed on every damaged region. The taskbar enumerates application
 windows by stable window ID, pages when the screen cannot show every task,
 restores hidden windows, activates visible windows and minimizes the active
@@ -199,8 +209,10 @@ surfaces support per-pixel alpha; shell materials still lack per-pixel
 glass textures, blur and full Plex glass effects. The clipboard is plain
 UTF-8 with cross-client change notifications; rich MIME offers and
 persistence are not implemented. The taskbar handles application window
-activation, minimize and restore; process launch/exit supervision remains
-outside the compositor. The compositor keeps the old surface until the
+activation, minimize and restore. The Start Menu launches the built-in
+sample client beside lh-linux and tracks its child lifecycle. A general
+application catalogue, process restart policy and external-client ownership
+are not implemented. The compositor keeps the old surface until the
 client submits a replacement shared-memory surface
 matching the exact pending geometry. Descriptor, byte-size and mapping checks
 complete before the old mapping is released. Client pixels in the overlapping
@@ -218,8 +230,9 @@ edge drag resizes application windows through the shared-surface protocol,
 the titlebar maximize control toggles between the saved window geometry
 and the output work area through the client-owned resize handshake. The
 titlebar close control sends a cooperative close request. The
-Start button opens actions for closing the focused application or
-dismissing the menu.
+Start button opens actions for launching the built-in demo client, closing
+the focused application or dismissing the menu. The demo executable is
+resolved relative to /proc/self/exe and started directly with posix_spawn.
 A software pointer is drawn over the scene. Run only on the active
 dedicated Linux VT after the display manager releases DRM master.
 
@@ -265,7 +278,7 @@ failure or session revocation can prevent restore.
 NOT IMPLEMENTED
 ---------------
 - rich MIME clipboard formats, explicit ownership semantics and persistence
-- application process supervision and launch/exit management
+- configurable application registration/discovery and restart policy
 - locale keymaps and IME composition
 - full Plex per-pixel material/texture effects; current shell already uses
   CPU backdrop blur and window opacity for its glass panels
@@ -277,7 +290,7 @@ NEXT
 ----
 1. Qualify page-flip, VT release/acquire and restore behavior on physical DRM hardware.
 2. Add atomic KMS and multiple outputs.
-3. Add rich MIME clipboard formats, explicit clipboard ownership, locale keymaps, IME composition and fuller Plex per-pixel materials.
+3. Add rich MIME clipboard ownership, locale keymaps, IME composition and fuller Plex per-pixel materials.
 
 VERIFICATION BOUNDARY
 ---------------------

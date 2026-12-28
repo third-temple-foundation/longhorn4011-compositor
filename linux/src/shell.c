@@ -495,7 +495,7 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
     shell->launcher_x = 12;
     shell->launcher_y = (int32_t)(height - task_height - 148);
     shell->launcher_width = 250;
-    shell->launcher_height = 148;
+    shell->launcher_height = 184;
     if (create_surface(compositor, shell->launcher_x, shell->launcher_y,
                        shell->launcher_width, shell->launcher_height,
                        &shell->launcher_window, &surface) != 0)
@@ -509,11 +509,15 @@ int lh_shell_create(LhCompositor *compositor, LhShell *shell)
                           (LhRect){0, 29, shell->launcher_width, 1},
                           UINT32_C(0x00c9e8f6));
     text(surface, 12, 11, "START MENU", UINT32_C(0x00ffffff));
-    text(surface, 16, 52, "CLOSE ACTIVE APP", UINT32_C(0x00243d50));
+    text(surface, 16, 52, "RUN DEMO CLIENT", UINT32_C(0x00243d50));
     (void)lh_surface_fill(surface,
-                          (LhRect){12, 70, shell->launcher_width - 24, 1},
+                          (LhRect){12, 78, shell->launcher_width - 24, 1},
                           UINT32_C(0x007b929f));
-    text(surface, 16, 102, "DISMISS MENU", UINT32_C(0x00243d50));
+    text(surface, 16, 96, "CLOSE ACTIVE APP", UINT32_C(0x00243d50));
+    (void)lh_surface_fill(surface,
+                          (LhRect){12, 122, shell->launcher_width - 24, 1},
+                          UINT32_C(0x007b929f));
+    text(surface, 16, 144, "DISMISS MENU", UINT32_C(0x00243d50));
     if (lh_compositor_window_set_opacity(compositor,
             shell->launcher_window, 232) != 0 ||
         lh_compositor_window_set_backdrop_blur(compositor,
@@ -648,11 +652,15 @@ int lh_shell_pointer_action(LhCompositor *compositor, LhShell *shell,
     menu_bottom = (int64_t)shell->launcher_y + shell->launcher_height;
     if (x >= shell->launcher_x && (int64_t)x < menu_right &&
         y >= shell->launcher_y && (int64_t)y < menu_bottom) {
-        if (y >= shell->launcher_y + 44 && y < shell->launcher_y + 86) {
+        if (y >= shell->launcher_y + 40 && y < shell->launcher_y + 78) {
+            (void)lh_shell_dismiss_launcher(compositor, shell);
+            return LH_SHELL_ACTION_LAUNCH_DEMO;
+        }
+        if (y >= shell->launcher_y + 86 && y < shell->launcher_y + 122) {
             (void)lh_shell_dismiss_launcher(compositor, shell);
             return LH_SHELL_ACTION_CLOSE_FOCUSED;
         }
-        if (y >= shell->launcher_y + 94 && y < shell->launcher_y + 132) {
+        if (y >= shell->launcher_y + 134 && y < shell->launcher_y + 172) {
             (void)lh_shell_dismiss_launcher(compositor, shell);
             return LH_SHELL_ACTION_CONSUMED;
         }
@@ -698,7 +706,23 @@ int lh_shell_self_test(void)
         goto done;
     if (lh_shell_pointer_action(&compositor, &shell, 20,
                                 shell.launcher_y + 56) !=
+            LH_SHELL_ACTION_LAUNCH_DEMO ||
+        shell.launcher_visible)
+        goto done;
+    if (lh_shell_pointer_action(&compositor, &shell, 20, 450) !=
+            LH_SHELL_ACTION_CONSUMED ||
+        !shell.launcher_visible ||
+        lh_shell_pointer_action(&compositor, &shell, 20,
+                                shell.launcher_y + 104) !=
             LH_SHELL_ACTION_CLOSE_FOCUSED ||
+        shell.launcher_visible)
+        goto done;
+    if (lh_shell_pointer_action(&compositor, &shell, 20, 450) !=
+            LH_SHELL_ACTION_CONSUMED ||
+        !shell.launcher_visible ||
+        lh_shell_pointer_action(&compositor, &shell, 20,
+                                shell.launcher_y + 152) !=
+            LH_SHELL_ACTION_CONSUMED ||
         shell.launcher_visible)
         goto done;
     if (lh_shell_pointer_action(&compositor, &shell, 20, 450) !=

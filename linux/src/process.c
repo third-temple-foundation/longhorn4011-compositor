@@ -1,11 +1,70 @@
 #include "lh_process.h"
 
 #include <errno.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include <string.h>
+
+extern char **environ;
+
+static int supervisor_track(LhProcessSupervisor *supervisor, pid_t pid)
+{
+    size_t i;
+
+    if (!supervisor || pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (supervisor->count >= LH_PROCESS_MAX_CHILDREN) {
+        errno = EAGAIN;
+        return -1;
+    }
+    for (i = 0; i < supervisor->count; ++i) {
+        if (supervisor->pids[i] == pid) {
+            errno = EEXIST;
+            return -1;
+        }
+    }
+    supervisor->pids[supervisor->count++] = pid;
+    return 0;
+}
+
+static void supervisor_remove(LhProcessSupervisor *supervisor, size_t index)
+{
+    if (index + 1 < supervisor->count) {
+        supervisor->pids[index] =
+            supervisor->pids[supervisor->count - 1];
+    }
+    --supervisor->count;
+    supervisor->pids[supervisor->count] = 0;
+}
+
+static void report_exit(LhProcessExitCallback callback, void *context,
+                        pid_t pid, int status)
+{
+    if (callback)
+        callback(pid, status, context);
+}
+
+static int monotonic_ms(int64_t *value)
+{
+    struct timespec now;
+
+    if (!value || clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return -1;
+    if (now.tv_sec > INT64_MAX / INT64_C(1000)) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    *value = (int64_t)now.tv_sec * INT64_C(1000) +
+             (int64_t)now.tv_nsec / INT64_C(1000000);
+    return 0;
+}
 
 void lh_process_supervisor_init(LhProcessSupervisor *supervisor)
 {
@@ -21,22 +80,75 @@ size_t lh_process_supervisor_count(const LhProcessSupervisor *supervisor)
 int lh_process_supervisor_spawn(LhProcessSupervisor *supervisor,
                                 const char *path, char *const argv[])
 {
-    (void)supervisor;
-    (void)path;
-    (void)argv;
-    errno = ENOSYS;
-    return -1;
+    pid_t pid;
+    int rc;
+
+    if (!supervisor || !path || !path[0] || !argv || !argv[0]) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (supervisor->count >= LH_PROCESS_MAX_CHILDREN) {
+        errno = EAGAIN;
+        return -1;
+    }
+
+    rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+    if (rc != 0) {
+        errno = rc;
+        return -1;
+    }
+    if (supervisor_track(supervisor, pid) != 0) {
+        int saved = errno;
+        (void)kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+            ;
+        errno = saved;
+        return -1;
+    }
+    return 0;
 }
 
 int lh_process_supervisor_reap(LhProcessSupervisor *supervisor,
                                LhProcessExitCallback callback,
                                void *context)
 {
-    (void)supervisor;
-    (void)callback;
-    (void)context;
-    errno = ENOSYS;
-    return -1;
+    size_t index;
+    int reaped = 0;
+
+    if (!supervisor || supervisor->count > LH_PROCESS_MAX_CHILDREN) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    index = 0;
+    while (index < supervisor->count) {
+        pid_t pid = supervisor->pids[index];
+        int status = 0;
+        pid_t rc;
+
+        do {
+            rc = waitpid(pid, &status, WNOHANG);
+        } while (rc < 0 && errno == EINTR);
+
+        if (rc == 0) {
+            ++index;
+            continue;
+        }
+        if (rc == pid) {
+            supervisor_remove(supervisor, index);
+            report_exit(callback, context, pid, status);
+            ++reaped;
+            continue;
+        }
+        if (rc < 0 && errno == ECHILD) {
+            supervisor_remove(supervisor, index);
+            report_exit(callback, context, pid, -1);
+            ++reaped;
+            continue;
+        }
+        return -1;
+    }
+    return reaped;
 }
 
 int lh_process_supervisor_shutdown(LhProcessSupervisor *supervisor,
@@ -44,17 +156,85 @@ int lh_process_supervisor_shutdown(LhProcessSupervisor *supervisor,
                                    LhProcessExitCallback callback,
                                    void *context)
 {
-    (void)supervisor;
-    (void)grace_ms;
-    (void)callback;
-    (void)context;
-    errno = ENOSYS;
-    return -1;
+    size_t i;
+    int failed = 0;
+    int64_t now = 0;
+    int64_t deadline = 0;
+
+    if (!supervisor || supervisor->count > LH_PROCESS_MAX_CHILDREN ||
+        grace_ms > 60000u) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!supervisor->count)
+        return 0;
+
+    for (i = 0; i < supervisor->count; ++i) {
+        if (kill(supervisor->pids[i], SIGTERM) != 0 && errno != ESRCH)
+            failed = 1;
+    }
+
+    if (monotonic_ms(&now) != 0) {
+        failed = 1;
+        deadline = 0;
+    } else {
+        deadline = now + (int64_t)grace_ms;
+    }
+
+    while (supervisor->count) {
+        struct timespec delay = {0, 10000000L};
+
+        if (lh_process_supervisor_reap(supervisor, callback, context) < 0) {
+            failed = 1;
+            break;
+        }
+        if (!supervisor->count)
+            return failed ? -1 : 0;
+        if (monotonic_ms(&now) != 0) {
+            failed = 1;
+            break;
+        }
+        if (now >= deadline)
+            break;
+        (void)nanosleep(&delay, NULL);
+    }
+
+    for (i = 0; i < supervisor->count; ++i) {
+        if (kill(supervisor->pids[i], SIGKILL) != 0 && errno != ESRCH)
+            failed = 1;
+    }
+
+    while (supervisor->count) {
+        pid_t pid = supervisor->pids[supervisor->count - 1];
+        int status = 0;
+        pid_t rc;
+
+        do {
+            rc = waitpid(pid, &status, 0);
+        } while (rc < 0 && errno == EINTR);
+
+        if (rc == pid) {
+            supervisor_remove(supervisor, supervisor->count - 1);
+            report_exit(callback, context, pid, status);
+        } else if (rc < 0 && errno == ECHILD) {
+            supervisor_remove(supervisor, supervisor->count - 1);
+            report_exit(callback, context, pid, -1);
+        } else {
+            failed = 1;
+            break;
+        }
+    }
+
+    if (failed) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
 }
 
 typedef struct ProcessTestExit {
-    pid_t pid;
-    int status;
+    pid_t pids[2];
+    int statuses[2];
     unsigned int called;
 } ProcessTestExit;
 
@@ -62,42 +242,97 @@ static void process_test_exit(pid_t pid, int status, void *context)
 {
     ProcessTestExit *result = context;
 
-    result->pid = pid;
-    result->status = status;
+    if (result->called < 2) {
+        result->pids[result->called] = pid;
+        result->statuses[result->called] = status;
+    }
     ++result->called;
 }
 
 int lh_process_self_test(void)
 {
     LhProcessSupervisor supervisor;
-    ProcessTestExit exit_result = {0, 0, 0};
+    ProcessTestExit exits;
     char *arguments[] = {
         (char *)"/bin/sh", (char *)"-c", (char *)"exit 23", NULL
     };
+    char *missing_arguments[] = {
+        (char *)"/nonexistent/longhorn-test", NULL
+    };
     unsigned int attempt;
+    pid_t child;
+    struct sigaction ignore_term;
 
+    memset(&exits, 0, sizeof(exits));
     lh_process_supervisor_init(&supervisor);
+
     if (lh_process_supervisor_spawn(&supervisor, "/bin/sh",
                                     arguments) != 0) {
-        fprintf(stderr, "PROCESS_TEST_RED=spawn errno=%d (%s)\n",
-                errno, strerror(errno));
+        fprintf(stderr, "PROCESS_SPAWN_ERROR=%s\n", strerror(errno));
         return 1;
     }
+    if (lh_process_supervisor_count(&supervisor) != 1)
+        goto fail;
+
     for (attempt = 0; attempt < 200; ++attempt) {
         struct timespec delay = {0, 5000000L};
 
         if (lh_process_supervisor_reap(&supervisor,
                                        process_test_exit,
-                                       &exit_result) < 0)
-            return 1;
-        if (exit_result.called)
+                                       &exits) < 0)
+            goto fail;
+        if (exits.called)
             break;
         (void)nanosleep(&delay, NULL);
     }
-    if (exit_result.called != 1 ||
-        !WIFEXITED(exit_result.status) ||
-        WEXITSTATUS(exit_result.status) != 23 ||
+    if (exits.called != 1 || exits.statuses[0] < 0 ||
+        !WIFEXITED(exits.statuses[0]) ||
+        WEXITSTATUS(exits.statuses[0]) != 23 ||
         lh_process_supervisor_count(&supervisor) != 0)
-        return 1;
+        goto fail;
+
+    errno = 0;
+    if (lh_process_supervisor_spawn(&supervisor,
+            "/nonexistent/longhorn-test", missing_arguments) == 0 ||
+        errno != ENOENT ||
+        lh_process_supervisor_count(&supervisor) != 0)
+        goto fail;
+
+    child = fork();
+    if (child < 0)
+        goto fail;
+    if (child == 0) {
+        memset(&ignore_term, 0, sizeof(ignore_term));
+        ignore_term.sa_handler = SIG_IGN;
+        sigemptyset(&ignore_term.sa_mask);
+        (void)sigaction(SIGTERM, &ignore_term, NULL);
+        for (;;)
+            (void)pause();
+    }
+    if (supervisor_track(&supervisor, child) != 0) {
+        (void)kill(child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
+            ;
+        goto fail;
+    }
+    if (lh_process_supervisor_shutdown(&supervisor, 25,
+                                       process_test_exit, &exits) != 0 ||
+        lh_process_supervisor_count(&supervisor) != 0 ||
+        exits.called != 2 || exits.pids[1] != child ||
+        exits.statuses[1] < 0 ||
+        !WIFSIGNALED(exits.statuses[1]) ||
+        WTERMSIG(exits.statuses[1]) != SIGKILL)
+        goto fail;
+
+    errno = 0;
+    if (lh_process_supervisor_shutdown(&supervisor, 60001,
+                                       process_test_exit, &exits) == 0 ||
+        errno != EINVAL)
+        goto fail;
     return 0;
+
+fail:
+    (void)lh_process_supervisor_shutdown(&supervisor, 0,
+                                         process_test_exit, &exits);
+    return 1;
 }

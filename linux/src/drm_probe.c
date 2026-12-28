@@ -3,9 +3,11 @@
 #include "lh_input.h"
 #include "lh_protocol.h"
 #include "lh_shell.h"
+#include "lh_process.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/kd.h>
 #include <linux/vt.h>
 #include <signal.h>
@@ -17,6 +19,7 @@
 #include <sys/inotify.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1009,6 +1012,7 @@ typedef struct DesktopInput {
     LhCompositor *compositor;
     LhProtocolServer *protocol;
     LhShell *shell;
+    LhProcessSupervisor *processes;
     uint32_t primary_window;
     uint32_t bar_window;
     uint32_t taskbar_window;
@@ -1042,6 +1046,60 @@ typedef struct DesktopInput {
     uint8_t keys_consumed[(KEY_MAX + 8u) / 8u];
     uint32_t key_targets[KEY_MAX + 1u];
 } DesktopInput;
+
+static int desktop_launch_demo(LhProcessSupervisor *processes)
+{
+    char executable[PATH_MAX];
+    char demo_path[PATH_MAX];
+    char *arguments[2];
+    char *slash;
+    ssize_t length;
+
+    if (!processes) {
+        errno = EINVAL;
+        return -1;
+    }
+    length = readlink("/proc/self/exe", executable,
+                      sizeof(executable) - 1);
+    if (length < 0)
+        return -1;
+    if ((size_t)length >= sizeof(executable) - 1) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    executable[length] = '\0';
+    slash = strrchr(executable, '/');
+    if (!slash) {
+        errno = EINVAL;
+        return -1;
+    }
+    slash[1] = '\0';
+    if (snprintf(demo_path, sizeof(demo_path), "%slh-demo",
+                 executable) >= (int)sizeof(demo_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    arguments[0] = demo_path;
+    arguments[1] = NULL;
+    return lh_process_supervisor_spawn(processes, demo_path, arguments);
+}
+
+static void desktop_process_exit(pid_t pid, int status, void *context)
+{
+    (void)context;
+    if (status < 0) {
+        fprintf(stderr, "APP_EXIT pid=%ld status=UNKNOWN\n", (long)pid);
+    } else if (WIFEXITED(status)) {
+        fprintf(stderr, "APP_EXIT pid=%ld code=%d\n",
+                (long)pid, WEXITSTATUS(status));
+    } else if (WIFSIGNALED(status)) {
+        fprintf(stderr, "APP_EXIT pid=%ld signal=%d\n",
+                (long)pid, WTERMSIG(status));
+    } else {
+        fprintf(stderr, "APP_EXIT pid=%ld status=0x%x\n",
+                (long)pid, (unsigned int)status);
+    }
+}
 
 static unsigned int desktop_key_down(const DesktopInput *input,
                                      uint16_t left, uint16_t right)
@@ -1532,6 +1590,17 @@ static int desktop_input_event(const LhInputEvent *event, void *context)
                     input->shell, input->pointer_x, input->pointer_y);
                 if (action == LH_SHELL_ACTION_CONSUMED) {
                     desktop_button_set_consumed(input, event->code, 1);
+                    (void)lh_protocol_server_sync_focus(
+                        input->protocol, input->compositor);
+                    return 0;
+                }
+                if (action == LH_SHELL_ACTION_LAUNCH_DEMO) {
+                    desktop_button_set_consumed(input, event->code, 1);
+                    if (!input->processes ||
+                        desktop_launch_demo(input->processes) != 0) {
+                        fprintf(stderr, "LAUNCH_DEMO_ERROR=%s\n",
+                                strerror(errno));
+                    }
                     (void)lh_protocol_server_sync_focus(
                         input->protocol, input->compositor);
                     return 0;
@@ -2603,6 +2672,7 @@ int lh_drm_compositor_run(const char *path)
     LhProtocolServer protocol_server;
     LhShell shell;
     DesktopInput input;
+    LhProcessSupervisor processes;
     uint64_t dumb_cap = 0;
     uint64_t map_offset = 0;
     uint32_t handles[4] = {0, 0, 0, 0};
@@ -2645,6 +2715,7 @@ int lh_drm_compositor_run(const char *path)
     memset(&pick, 0, sizeof(pick));
     memset(&compositor, 0, sizeof(compositor));
     memset(&input, 0, sizeof(input));
+    lh_process_supervisor_init(&processes);
     lh_protocol_server_init(&protocol_server);
     memset(&action, 0, sizeof(action));
     memset(&vt_action, 0, sizeof(vt_action));
@@ -2873,6 +2944,7 @@ int lh_drm_compositor_run(const char *path)
     input.compositor = &compositor;
     input.protocol = &protocol_server;
     input.shell = &shell;
+    input.processes = &processes;
     input.devices = input_devices;
     input.primary_window = shell.main_window;
     input.bar_window = shell.topbar_window;
@@ -3081,6 +3153,12 @@ int lh_drm_compositor_run(const char *path)
             result = 1;
             break;
         }
+        if (lh_process_supervisor_reap(&processes,
+                                       desktop_process_exit, NULL) < 0) {
+            perror("reap desktop application process");
+            result = 1;
+            break;
+        }
         if (lh_shell_refresh_taskbar(&compositor, &shell) != 0) {
             perror("refresh Plex taskbar");
             result = 1;
@@ -3252,6 +3330,11 @@ done:
         close(input_watch_fd);
     if (input_count > 0)
         lh_input_devices_close(input_devices, (size_t)input_count);
+    if (lh_process_supervisor_shutdown(&processes, 1000,
+                                       desktop_process_exit, NULL) != 0) {
+        perror("shutdown desktop application processes");
+        result = 1;
+    }
     lh_protocol_server_close(&protocol_server,
                              scene_ready ? &compositor : NULL);
     if (scene_ready)
