@@ -319,11 +319,8 @@ int lh_process_self_test(void)
         memset(&ignore_term, 0, sizeof(ignore_term));
         ignore_term.sa_handler = SIG_IGN;
         sigemptyset(&ignore_term.sa_mask);
-        if (sigaction(SIGTERM, &ignore_term, NULL) != 0) {
-            child_ready = 'E';
-            (void)write(ready_pipe[1], &child_ready, 1);
+        if (sigaction(SIGTERM, &ignore_term, NULL) != 0)
             _exit(126);
-        }
         if (write(ready_pipe[1], &child_ready, 1) != 1)
             _exit(125);
         close(ready_pipe[1]);
