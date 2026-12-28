@@ -1,4 +1,4 @@
-# Longhorn Build 4011 (6.0.4011.0) Authentic Plex Desktop Shell — Phase 4 & 5
+# Longhorn Build 4011 (6.0.4011.0) Authentic Plex Desktop Shell — Phase 4 & 5 (Experimental)
 
 Pure C99 Win32 desktop shell and out-of-process compositor modeled on our reverse engineering of Windows Longhorn Build 4011 (`DCE.DLL`, `UXDESK.DLL`, `MILRender.dll`, `SHELL32.DLL` ord `#233` / `SidebarData.exe`, `plex.msstyles`, `msgina.dll`, `Microsoft.Windows.Client.dll`, and `WINDOWS\system32\WinFS\schema\*_gen.txt`).
 
