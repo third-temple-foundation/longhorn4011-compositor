@@ -2213,8 +2213,47 @@ int lh_drm_desktop_input_self_test(void)
     protocol.clients[1].output_head = 0;
     protocol.clients[1].output_count = 0;
 
-    button.code = BTN_LEFT;
+    /*
+     * The titlebar maximize button requests the output work area through the
+     * same client-owned shared-surface resize handshake as edge resizing.
+     */
+    protocol.clients[0].resize_pending = 0;
+    protocol.clients[0].pending_x = 0;
+    protocol.clients[0].pending_y = 0;
+    protocol.clients[0].pending_width = 0;
+    protocol.clients[0].pending_height = 0;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+    input.pointer_x = 447;
+    input.pointer_y = 168;
     button.value = 1;
+    if (desktop_input_event(&button, &input) != 0 ||
+        !desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1 ||
+        protocol.clients[0].output[0].type != LH_PROTOCOL_EVENT ||
+        protocol.clients[0].output[0].event_kind !=
+            LH_PROTOCOL_EVENT_RESIZE ||
+        protocol.clients[0].output[0].x != 8 ||
+        protocol.clients[0].output[0].y != 56 ||
+        protocol.clients[0].output[0].width != 624 ||
+        protocol.clients[0].output[0].height != 380 ||
+        !protocol.clients[0].resize_pending)
+        goto done;
+    button.value = 0;
+    if (desktop_input_event(&button, &input) != 0 ||
+        desktop_button_is_consumed(&input, BTN_LEFT) ||
+        protocol.clients[0].output_count != 1)
+        goto done;
+
+    protocol.clients[0].resize_pending = 0;
+    protocol.clients[0].pending_x = 0;
+    protocol.clients[0].pending_y = 0;
+    protocol.clients[0].pending_width = 0;
+    protocol.clients[0].pending_height = 0;
+    protocol.clients[0].output_head = 0;
+    protocol.clients[0].output_count = 0;
+
+    button.code = BTN_LEFT;
     input.pointer_x = 465;
     input.pointer_y = 168;
     button.value = 1;
