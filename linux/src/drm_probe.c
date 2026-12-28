@@ -2392,7 +2392,7 @@ int lh_drm_desktop_input_self_test(void)
             &compositor, app_id, 8, 60, 624, 370) != 0)
         goto done;
     protocol.clients[0].width = 624;
-    protocol.clients[0].height = 380;
+    protocol.clients[0].height = 370;
     protocol.clients[0].resize_pending = 0;
     protocol.clients[0].pending_resize_action = LH_PROTOCOL_RESIZE_NORMAL;
     protocol.clients[0].pending_x = 0;
