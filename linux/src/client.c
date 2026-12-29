@@ -314,7 +314,14 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
             errno = EPROTO;
             return -1;
         }
-        if (message->window_id != client->window_id) {
+        /*
+         * CREATE assigns a new window ID and DESTROY clears the old ID.
+         * Their acknowledgements are validated by the transition checks
+         * below, not by the steady-state window identity check.
+         */
+        if (expected_type != LH_PROTOCOL_CREATE &&
+            expected_type != LH_PROTOCOL_DESTROY &&
+            message->window_id != client->window_id) {
             if (packet_fd >= 0)
                 close(packet_fd);
             close(client->fd);
