@@ -325,12 +325,82 @@ static int emit_calibrated(const LhInputEvent *event,void *context){
  return dispatch->emit(&mapped,dispatch->context);
 }
 
+static int input_monotonic_ms(int64_t *value)
+{
+ struct timespec now;
+ if(!value){errno=EINVAL;return -1;}
+ if(clock_gettime(CLOCK_MONOTONIC,&now)!=0)return -1;
+ if(now.tv_sec<0||
+    (uint64_t)now.tv_sec>(uint64_t)((INT64_MAX-INT64_C(999))/INT64_C(1000))){
+  errno=EOVERFLOW;return -1;
+ }
+ *value=(int64_t)now.tv_sec*INT64_C(1000)+
+        (int64_t)now.tv_nsec/INT64_C(1000000);
+ return 0;
+}
+
+/* Return 1 while active, 0 after expiry, and -1 for invalid arguments. */
+static int input_poll_remaining_ms(int64_t deadline,int64_t now,
+                                   int *timeout_ms)
+{
+ int64_t remaining;
+ if(!timeout_ms||deadline<0||now<0){errno=EINVAL;return -1;}
+ if(now>=deadline){*timeout_ms=0;return 0;}
+ remaining=deadline-now;
+ if(remaining>INT_MAX)remaining=INT_MAX;
+ *timeout_ms=(int)remaining;
+ return 1;
+}
+
+static int input_poll_deadline_self_test(void)
+{
+ static const struct {
+  int64_t now;
+  int expected_active;
+  int expected_timeout;
+ } cases[]={
+  {0,1,10000},{1,1,9999},{5000,1,5000},
+  {9999,1,1},{10000,0,0},{10001,0,0}
+ };
+ int timeout_ms=-1;
+ size_t i;
+
+ for(i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
+  int active=input_poll_remaining_ms(10000,cases[i].now,&timeout_ms);
+  if(active!=cases[i].expected_active||
+     timeout_ms!=cases[i].expected_timeout){
+   fprintf(stderr,"INPUT_POLL_DEADLINE_FAIL case=%zu active=%d timeout=%d\\n",
+           i,active,timeout_ms);
+   return -1;
+  }
+ }
+ /* Repeated EINTR returns must consume one fixed deadline, not restart it. */
+ for(i=0;i<10000;i++){
+  int active=input_poll_remaining_ms(10000,(int64_t)i,&timeout_ms);
+  if(active!=1||timeout_ms!=(int)(10000-i)){
+   fprintf(stderr,"INPUT_POLL_INTERRUPT_FLOOD_FAIL elapsed=%zu timeout=%d\\n",
+           i,timeout_ms);
+   return -1;
+  }
+ }
+ errno=0;
+ if(input_poll_remaining_ms(-1,0,&timeout_ms)!=-1||errno!=EINVAL){
+  fprintf(stderr,"INPUT_POLL_INVALID_DEADLINE_FAIL errno=%d\\n",errno);
+  return -1;
+ }
+ return 0;
+}
+
 int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,void *ctx)
 {
  struct pollfd fds[LH_INPUT_MAX_DEVICES];
  size_t map[LH_INPUT_MAX_DEVICES];
  nfds_t n = 0;
  int ready, total = 0;
+ int wait_timeout = timeout;
+ int first_poll = 1;
+ int64_t deadline_ms = 0;
+ int64_t now_ms = 0;
 
  if (!d || count > LH_INPUT_MAX_DEVICES || timeout < -1 || !emit) {
   errno = EINVAL;
@@ -344,9 +414,24 @@ int lh_input_poll(LhInputDevice *d,size_t count,int timeout,LhInputEmit emit,voi
  }
  if (!n)
   return 0;
- do {
-  ready = poll(fds, n, timeout);
- } while (ready < 0 && errno == EINTR);
+ if(timeout>=0){
+  if(input_monotonic_ms(&now_ms)!=0)return -1;
+  if(now_ms>INT64_MAX-(int64_t)timeout){errno=EOVERFLOW;return -1;}
+  deadline_ms=now_ms+(int64_t)timeout;
+ }
+ for(;;){
+  if(timeout>=0&&!first_poll){
+   int remaining;
+   if(input_monotonic_ms(&now_ms)!=0)return -1;
+   remaining=input_poll_remaining_ms(deadline_ms,now_ms,&wait_timeout);
+   if(remaining<0)return -1;
+   if(remaining==0){ready=0;break;}
+  }
+  ready=poll(fds,n,wait_timeout);
+  if(ready>=0)break;
+  if(errno!=EINTR)return -1;
+  first_poll=0;
+ }
  if (ready <= 0)
   return ready;
 
@@ -448,6 +533,8 @@ int lh_input_self_test(void){
  struct input_event r;
  int pipefd[2];
  unsigned long key_snapshot[WORDS(KEY_MAX)] = {0};
+
+ if(input_poll_deadline_self_test()!=0)return 1;
 
  if(lh_input_key_to_unicode(KEY_A,0,0)!='a'||
     lh_input_key_to_unicode(KEY_A,1,0)!='A'||
