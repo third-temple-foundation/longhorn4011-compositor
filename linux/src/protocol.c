@@ -112,22 +112,6 @@ void lh_protocol_server_init(LhProtocolServer *server)
 }
 
 
-static int clipboard_mime_token_char(unsigned char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '!' || c == '#' ||
-           c == '    if (!client)
-        return;
-    if (client->window_id && compositor)
-        (void)lh_compositor_window_destroy(compositor, client->window_id);
-    if (client->pixels && client->map_size)
-        (void)munmap((void *)client->pixels, client->map_size);
-    if (client->memfd >= 0)
-        close(client->memfd);
-    if (close_socket && client->fd >= 0)
-        close(client->fd);
-    client_init(client);
-}
 
 static int client_queue_packet_fd(LhProtocolClient *client,
                                    const LhProtocolMessage *message,
