@@ -39,6 +39,12 @@ jobs:
           ./linux/build/lh-linux --input-watch 1
           if compgen -G '/dev/dri/card*' >/dev/null; then
             echo 'DRM_CARD_NODES=AVAILABLE'
+            for card in /dev/dri/card*; do
+              echo "DRM_PROBE_BEGIN=$card"
+              stat -c 'DRM_NODE_MODE=%A OWNER=%U GROUP=%G TYPE=%F' "$card"
+              ./linux/build/lh-linux --probe "$card"
+              echo "DRM_PROBE_END=$card"
+            done
           else
             echo 'DRM_CARD_NODES=UNAVAILABLE'
             echo 'HARDWARE_KMS_TEST=SKIP_NO_DRM_CARD'
