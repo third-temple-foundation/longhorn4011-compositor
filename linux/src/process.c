@@ -269,7 +269,7 @@ int lh_process_self_test(void)
     char ready = 0;
     ssize_t ready_count;
     struct sigaction ignore_term;
-    const char *stage = "init";
+    const char *stage;
 
     memset(&exits, 0, sizeof(exits));
     lh_process_supervisor_init(&supervisor);

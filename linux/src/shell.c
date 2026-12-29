@@ -334,9 +334,7 @@ int lh_shell_refresh_taskbar(LhCompositor *compositor, LhShell *shell)
                 button_width, window, compositor->focused_id);
         }
     } else {
-        slots = 0;
         shown = 0;
-        button_width = 0;
     }
 
     page_left = surface->width - 42u;

@@ -49,12 +49,21 @@ jobs:
         run: make -C linux clean all check CC=clang
 
       - name: Run Clang static analyzer
+        shell: bash
         run: |
           for source in linux/src/*.c; do
-            clang --analyze -D_GNU_SOURCE -Ilinux/include \
+            report="$(clang --analyze -D_GNU_SOURCE -Ilinux/include \
               $(pkg-config --cflags libdrm) \
               -std=c11 -Wall -Wextra -Wpedantic -Werror \
-              -Xanalyzer -analyzer-output=text "$source"
+              -Xanalyzer -analyzer-output=text "$source" 2>&1)" || {
+                printf '%s\n' "$report"
+                exit 1
+              }
+            if [[ "$report" == *"warning:"* ]]; then
+              printf '%s\n' "$report"
+              exit 1
+            fi
+            printf 'CLANG_ANALYZE_PASS=%s\n' "$source"
           done
 
       - name: Compile and run Clang AddressSanitizer and UndefinedBehaviorSanitizer

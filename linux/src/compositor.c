@@ -438,6 +438,8 @@ static void blur_backdrop_region(LhCompositor *c,
         if (x0 < 0) x0 = 0;
         if (x1 >= c->output.width)
             x1 = (int64_t)c->output.width - 1;
+        if (x0 > x1)
+            return;
         for (sx = x0; sx <= x1; ++sx) {
             uint32_t pixel = source[sx];
             red += (pixel >> 16) & 0xffu;
