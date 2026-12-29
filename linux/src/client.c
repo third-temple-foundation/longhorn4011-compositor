@@ -1050,6 +1050,8 @@ int lh_client_clipboard_offer_set(LhClient *client,
     if (ftruncate(fd, (off_t)total) != 0)
         goto fail;
     memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
     message.type = LH_PROTOCOL_CLIPBOARD_SET;
     message.window_id = client->window_id;
     message.clipboard_format_count = (uint32_t)format_count;
@@ -1098,6 +1100,8 @@ int lh_client_clipboard_offer_get(LhClient *client,
     memset(offer, 0, sizeof(*offer));
     offer->fd = -1;
     memset(&message, 0, sizeof(message));
+    message.magic = LH_PROTOCOL_MAGIC;
+    message.version = LH_PROTOCOL_VERSION;
     message.type = LH_PROTOCOL_CLIPBOARD_GET;
     message.window_id = client->window_id;
     if (transact_with_fd(client, &message, -1, &fd) != 0)
