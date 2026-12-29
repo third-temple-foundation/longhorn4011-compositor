@@ -1157,8 +1157,21 @@ int lh_client_clipboard_get(LhClient *client, char *buffer,
     }
     memset(&offer, 0, sizeof(offer));
     offer.fd = -1;
-    if (lh_client_clipboard_offer_get(client, &offer) != 0)
+    if (lh_client_clipboard_offer_get(client, &offer) != 0) {
+        saved = errno;
+        if (saved == ENODATA) {
+            *length = 0;
+            if (capacity == 0) {
+                errno = ENOSPC;
+                return -1;
+            }
+            if (buffer)
+                buffer[0] = '\0';
+            return 0;
+        }
+        errno = saved;
         return -1;
+    }
     if (lh_client_clipboard_offer_read(
             &offer, "text/plain;charset=utf-8",
             NULL, 0, &needed) != 0 && errno != ENOSPC) {
@@ -1290,41 +1303,3 @@ void lh_client_close(LhClient *client)
     client_release_local(client);
 }
 
-int lh_client_clipboard_offer_set(LhClient *client,
-                                 const LhClipboardData *formats,
-                                 size_t format_count)
-{
-    (void)client;
-    (void)formats;
-    (void)format_count;
-    errno = ENOSYS;
-    return -1;
-}
-
-int lh_client_clipboard_offer_get(LhClient *client,
-                                 LhClipboardOffer *offer)
-{
-    (void)client;
-    (void)offer;
-    errno = ENOSYS;
-    return -1;
-}
-
-int lh_client_clipboard_offer_read(const LhClipboardOffer *offer,
-                                  const char *mime_type, void *buffer,
-                                  size_t capacity, size_t *length)
-{
-    (void)offer;
-    (void)mime_type;
-    (void)buffer;
-    (void)capacity;
-    (void)length;
-    errno = ENOSYS;
-    return -1;
-}
-
-void lh_client_clipboard_offer_close(LhClipboardOffer *offer)
-{
-    if (offer)
-        offer->fd = -1;
-}

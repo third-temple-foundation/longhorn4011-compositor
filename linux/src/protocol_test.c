@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 static int protocol_test_wait_clipboard_event(
-    LhClient *client, size_t expected_length, uint32_t *generation)
+    LhClient *client, size_t expected_format_count, uint32_t *generation)
 {
     LhProtocolEvent deferred[16];
     LhProtocolEvent event;
@@ -31,7 +31,7 @@ static int protocol_test_wait_clipboard_event(
         }
         if (event.kind == LH_PROTOCOL_EVENT_CLIPBOARD) {
             if (!event.code || event.value < 0 ||
-                (size_t)event.value != expected_length) {
+                (size_t)event.value != expected_format_count) {
                 saved_error = EPROTO;
                 break;
             }
@@ -117,7 +117,7 @@ static void protocol_test_child(void)
             text_length != sizeof(local_text) - 1 ||
             memcmp(readback, local_text, text_length + 1) != 0 ||
             protocol_test_wait_clipboard_event(
-                &peer, sizeof(local_text) - 1, &first_generation) != 0 ||
+                &peer, 1, &first_generation) != 0 ||
             lh_client_clipboard_get(&peer, readback, sizeof(readback),
                                     &text_length) != 0 ||
             text_length != sizeof(local_text) - 1 ||
@@ -156,7 +156,7 @@ static void protocol_test_child(void)
             readback[text_length] != '\0' ||
             memcmp(readback, maximum_text, text_length) != 0 ||
             protocol_test_wait_clipboard_event(
-                &peer, sizeof(maximum_text) - 1, &second_generation) != 0 ||
+                &peer, 1, &second_generation) != 0 ||
             second_generation == first_generation)
             _exit(29);
         if (lh_client_clipboard_get(&peer, readback, sizeof(readback),
@@ -174,7 +174,7 @@ static void protocol_test_child(void)
         if (lh_client_clipboard_set(&peer, shared_text,
                                     sizeof(shared_text) - 1) != 0 ||
             protocol_test_wait_clipboard_event(
-                &client, sizeof(shared_text) - 1, &first_generation) != 0 ||
+                &client, 1, &first_generation) != 0 ||
             first_generation == second_generation ||
             lh_client_clipboard_get(&client, readback, sizeof(readback),
                                     &text_length) != 0 ||

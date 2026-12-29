@@ -145,14 +145,19 @@ LOCAL APPLICATION PROTOCOL
 The compositor creates:
     $XDG_RUNTIME_DIR/longhorn4011.sock
 
-Protocol version 5 uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED
+Protocol version 6 uses AF_UNIX SOCK_SEQPACKET, same-UID SO_PEERCRED
 checks and XRGB8888 shared-memory surfaces passed with SCM_RIGHTS.
-CLIPBOARD_SET and CLIPBOARD_GET exchange validated UTF-8 plain text up to
-4095 bytes. The clipboard is shared by same-UID local clients, including
-connections without a window, and exists for the compositor process lifetime.
+CLIPBOARD_SET and CLIPBOARD_GET exchange immutable manifests of up to 8
+MIME formats backed by one sealed memfd payload capped at 16 MiB. The server
+validates MIME syntax, duplicate formats, contiguous offsets, exact file
+size, required memfd seals and UTF-8 text/plain payloads. The clipboard is
+shared by same-UID local clients, including headless clients, and exists for
+the compositor process lifetime. Publishing an offer does not require a
+window. The legacy text helpers wrap text/plain;charset=utf-8 and retain a
+4095-byte text limit. Rich binary payloads use the 16 MiB offer limit.
 A read into a short buffer fails with ENOSPC and reports the required byte
-length without returning a partial string. Rich MIME offers, ownership
-notifications and persistence are not implemented.
+length without returning a partial string. Clients own received descriptors
+and must close them with lh_client_clipboard_offer_close().
 Server replies and input events use a fixed 32-packet per-client FIFO.
 POLLOUT drains queued packets; at a full queue, each pointer axis coalesces
 within the trailing uninterrupted motion run without crossing key, button,
@@ -172,10 +177,10 @@ Operations:
 - LH_PROTOCOL_EVENT_TEXT carries a Unicode scalar in event.code
 - raw EV_KEY events remain available independently for release and shortcut handling
 - DESTROY the client window
-- CLIPBOARD_SET / CLIPBOARD_GET bounded UTF-8 plain text
+- CLIPBOARD_SET / CLIPBOARD_GET exchange rich MIME manifests and sealed memfd payloads
 - LH_PROTOCOL_EVENT_CLIPBOARD notifies other local clients after a committed
   clipboard update; event.code is the nonzero generation and event.value is
-  the new UTF-8 byte length. Clients fetch the new payload with CLIPBOARD_GET.
+  the MIME format count. Clients fetch the offer with CLIPBOARD_GET.
 - LH_PROTOCOL_EVENT_RESIZE asks a client to replace its surface; the client
   acknowledges with LH_PROTOCOL_RESIZE and a new sealed memfd through
   lh_client_window_resize()
@@ -207,9 +212,10 @@ window when its task button is clicked again. Focus transitions are sent to
 the corresponding local client. The taskbar, sidebar and launcher use
 software opacity blending over lower scene layers. ARGB32 client
 surfaces support per-pixel alpha; shell materials still lack per-pixel
-glass textures, blur and full Plex glass effects. The clipboard is plain
-UTF-8 with cross-client change notifications; rich MIME offers and
-persistence are not implemented. The taskbar handles application window
+glass textures, blur and full Plex glass effects. Rich MIME clipboard
+offers carry binary or UTF-8 payloads across local clients; explicit
+clipboard ownership negotiation and persistence are not implemented.
+The taskbar handles application window
 activation, minimize and restore. The Start Menu launches the built-in
 sample client beside lh-linux and tracks its child lifecycle. A general
 application catalogue, process restart policy and external-client ownership
@@ -278,7 +284,7 @@ failure or session revocation can prevent restore.
 
 NOT IMPLEMENTED
 ---------------
-- rich MIME clipboard formats, explicit ownership semantics and persistence
+- explicit clipboard ownership negotiation and clipboard persistence
 - configurable application registration/discovery and restart policy
 - locale keymaps and IME composition
 - full Plex per-pixel material/texture effects; current shell already uses
@@ -291,7 +297,7 @@ NEXT
 ----
 1. Qualify page-flip, VT release/acquire and restore behavior on physical DRM hardware.
 2. Add atomic KMS and multiple outputs.
-3. Add rich MIME clipboard ownership, locale keymaps, IME composition and fuller Plex per-pixel materials.
+3. Add locale keymaps, IME composition and fuller Plex per-pixel materials.
 
 VERIFICATION BOUNDARY
 ---------------------
@@ -301,8 +307,9 @@ compositor scenes, overlapping blits and alternating double-buffer parity.
 The same test suite also runs under AddressSanitizer and
 UndefinedBehaviorSanitizer with leak detection enabled. Local protocol tests
 cover UTF-8 validation, atomic rejection of invalid text, the 4095-byte
-boundary, short-buffer handling, clearing, cross-client sharing and clipboard
-change events including headless clients. Shell tests cover stable taskbar
+text-wrapper boundary, short-buffer handling, clearing, headless cross-client
+sharing, MIME syntax, duplicate rejection, sealed-memfd transfer, binary
+payloads and clipboard change events. Shell tests cover stable taskbar
 ordering, minimize/restore, focus transfer and page navigation.
 CI has no physical DRM device and does not prove scanout, VT handoff,
 input hardware behavior, GPU operation or display recovery.
