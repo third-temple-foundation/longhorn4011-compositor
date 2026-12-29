@@ -42,7 +42,7 @@ jobs:
             for card in /dev/dri/card*; do
               echo "DRM_PROBE_BEGIN=$card"
               stat -c 'DRM_NODE_MODE=%A OWNER=%U GROUP=%G TYPE=%F' "$card"
-              ./linux/build/lh-linux --probe "$card"
+              sudo ./linux/build/lh-linux --probe "$card"
               echo "DRM_PROBE_END=$card"
             done
           else
