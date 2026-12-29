@@ -317,10 +317,16 @@ text-wrapper boundary, short-buffer handling, clearing, headless cross-client
 sharing, MIME syntax, duplicate rejection, sealed-memfd transfer, binary
 payloads and clipboard change events. Shell tests cover stable taskbar
 ordering, minimize/restore, focus transfer and page navigation.
-CI has no physical DRM device and does not prove scanout, VT handoff,
-input hardware behavior, GPU operation or display recovery.
-A successful --run session on a real dedicated VT is required before
-claiming the compositor is hardware-qualified.
+CI runs --probe and a three-second --modeset-test on the hosted runners'
+virtual DRM devices (hyperv_drm and simple-framebuffer). The logs verify
+connector enumeration, MODESET=ACTIVE, CRTC_RESTORE=PASS and
+DRM_OBJECT_CLEANUP=PASS. This validates the DRM ioctl, dumb-buffer,
+framebuffer, CRTC modeset and restore path on those virtual drivers only.
+It does not prove physical GPU scanout, physical vblank or physical display
+recovery. The runners expose zero evdev devices (EVDEV_DEVICE_COUNT=0), so
+the input-watch smoke test covers only the no-device path.
+A successful --run session on a real dedicated VT with real input hardware
+is still required before claiming the compositor is hardware-qualified.
 
 LICENSE / ASSETS
 ----------------
