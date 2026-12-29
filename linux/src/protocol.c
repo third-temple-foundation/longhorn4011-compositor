@@ -750,7 +750,7 @@ done:
         close(sockets[1]);
     if (result != 0)
         fprintf(stderr,
-                "PROTOCOL_EMPTY_RIGHTS_CLEANUP=FAIL errno=%d (%s) expected_fd=%d probe_fd=%d\\n",
+                "PROTOCOL_EMPTY_RIGHTS_CLEANUP=FAIL errno=%d (%s) expected_fd=%d probe_fd=%d\n",
                 errno, strerror(errno), expected_reuse, probe_fd);
     return result;
 }
