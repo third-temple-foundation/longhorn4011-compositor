@@ -79,7 +79,12 @@ Inspect devices:
     ./build/lh-linux --input-list
 
 Print events for ten seconds:
-    sudo ./build/lh-linux --input-watch 10
+    ./build/lh-linux --input-watch 10
+
+The standalone watcher uses one CLOCK_MONOTONIC deadline. Continuous input
+does not shorten the requested duration, and an empty device list still
+waits for the timeout. It discovers devices once at startup; live hotplug
+rescan is provided by the interactive --run session.
 
 Input access follows /dev/input device permissions. Configure the
 appropriate system group; do not use root as a permission workaround.
@@ -128,7 +133,8 @@ BUILD AND TEST
     make clean all check
 
 Strict C11 warnings are errors. CI installs libdrm-dev and runs the
-software self-tests, including protocol backpressure, client transport,
+software self-tests, including monotonic input-watch deadline boundaries,
+continuous-event deadline preservation, protocol backpressure, client transport,
 damage snapshot, dirty-scanout bounds, overlapping surface blits in all four directions,
 absolute-pointer queue coalescing, dynamic shell work-area maximize/restore input,
 compositor restore-state preservation, end-to-end client resize acknowledgements,
