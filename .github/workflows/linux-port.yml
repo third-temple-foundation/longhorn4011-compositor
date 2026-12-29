@@ -48,6 +48,15 @@ jobs:
       - name: Compile and run Clang software self-test
         run: make -C linux clean all check CC=clang
 
+      - name: Run Clang static analyzer
+        run: |
+          for source in linux/src/*.c; do
+            clang --analyze -D_GNU_SOURCE -Ilinux/include \
+              $(pkg-config --cflags libdrm) \
+              -std=c11 -Wall -Wextra -Wpedantic -Werror \
+              -Xanalyzer -analyzer-output=text "$source"
+          done
+
       - name: Compile and run Clang AddressSanitizer and UndefinedBehaviorSanitizer
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
