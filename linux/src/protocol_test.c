@@ -107,11 +107,19 @@ static void protocol_test_child(void)
         size_t text_length = 0;
         uint32_t first_generation = 0;
         uint32_t second_generation = 0;
+        int clipboard_rc;
 
-        if (lh_client_clipboard_get(&peer, readback, sizeof(readback),
-                                    &text_length) != 0 ||
-            text_length != 0 || readback[0] != '\0')
+        readback[0] = (char)0xa5;
+        errno = 0;
+        clipboard_rc = lh_client_clipboard_get(
+            &peer, readback, sizeof(readback), &text_length);
+        if (clipboard_rc != 0 || text_length != 0 || readback[0] != '\0') {
+            fprintf(stderr,
+                    "LOCAL_PROTOCOL_EMPTY_CLIPBOARD_FAILED rc=%d errno=%d (%s) length=%zu first=%u fd=%d window=%u\n",
+                    clipboard_rc, errno, strerror(errno), text_length,
+                    (unsigned char)readback[0], peer.fd, peer.window_id);
             _exit(39);
+        }
 
         if (lh_client_clipboard_set(&client, local_text,
                                     sizeof(local_text) - 1) != 0 ||
