@@ -31,6 +31,24 @@ jobs:
       - name: Compile and run GCC software self-test
         run: make -C linux clean all check
 
+      - name: Run Linux host input runtime smoke test
+        shell: bash
+        run: |
+          printf 'LINUX_HOST='; uname -srmo
+          ./linux/build/lh-linux --input-list
+          ./linux/build/lh-linux --input-watch 1
+          if compgen -G '/dev/dri/card*' >/dev/null; then
+            echo 'DRM_CARD_NODES=AVAILABLE'
+          else
+            echo 'DRM_CARD_NODES=UNAVAILABLE'
+            echo 'HARDWARE_KMS_TEST=SKIP_NO_DRM_CARD'
+          fi
+          if compgen -G '/dev/input/event*' >/dev/null; then
+            echo 'EVDEV_NODES=AVAILABLE'
+          else
+            echo 'EVDEV_NODES=UNAVAILABLE'
+          fi
+
       - name: Compile and run GCC static analyzer
         run: |
           make -C linux clean all check \
