@@ -107,3 +107,30 @@ jobs:
           make -C linux clean all check CC=clang \
             CFLAGS="-O1 -g -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined"
+
+      - name: Package source and DRM headers for isolated Linux verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lh-linux-sandbox"
+          mkdir -p "$root/repo" "$root/sdk/include/libdrm" "$root/sdk/include/xf86drm"
+          cp -a linux "$root/repo/linux"
+          cp -a /usr/include/libdrm/. "$root/sdk/include/libdrm/"
+          cp -a /usr/include/xf86drm.h /usr/include/xf86drmMode.h "$root/sdk/include/xf86drm/"
+          {
+            printf 'SOURCE_COMMIT='; git rev-parse HEAD
+            printf 'RUNNER='; uname -srmo
+            printf 'LIBDRM_VERSION='; pkg-config --modversion libdrm
+            printf 'GCC='; gcc -dumpfullversion
+            printf 'CLANG='; clang --version | head -1
+          } > "$root/ENVIRONMENT.TXT"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/linux-port-sandbox.tar.gz" lh-linux-sandbox
+          sha256sum "$RUNNER_TEMP/linux-port-sandbox.tar.gz"
+
+      - name: Upload isolated Linux verification snapshot
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-port-sandbox-snapshot
+          path: ${{ runner.temp }}/linux-port-sandbox.tar.gz
+          if-no-files-found: error
+          retention-days: 3
