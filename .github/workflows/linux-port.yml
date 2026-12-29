@@ -42,8 +42,17 @@ jobs:
             for card in /dev/dri/card*; do
               echo "DRM_PROBE_BEGIN=$card"
               stat -c 'DRM_NODE_MODE=%A OWNER=%U GROUP=%G TYPE=%F' "$card"
+              driver_path="/sys/class/drm/$(basename "$card")/device/driver"
+              if [[ -L "$driver_path" ]]; then
+                echo "DRM_DRIVER=$(basename "$(readlink -f "$driver_path")")"
+              else
+                echo 'DRM_DRIVER=UNKNOWN'
+              fi
               sudo ./linux/build/lh-linux --probe "$card"
               echo "DRM_PROBE_END=$card"
+              echo "DRM_MODESET_TEST_BEGIN=$card"
+              timeout --signal=TERM --kill-after=2s 10s sudo ./linux/build/lh-linux --modeset-test "$card" 3
+              echo "DRM_MODESET_TEST_END=$card"
             done
           else
             echo 'DRM_CARD_NODES=UNAVAILABLE'
