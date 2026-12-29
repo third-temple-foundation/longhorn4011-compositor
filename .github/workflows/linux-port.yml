@@ -1,7 +1,6 @@
 name: linux-port-build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - linux-port
