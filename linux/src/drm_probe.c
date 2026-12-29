@@ -1306,6 +1306,20 @@ static int desktop_get_work_area(const DesktopInput *input,
     return 0;
 }
 
+static void desktop_input_mark_devices_dropped(DesktopInput *input)
+{
+    size_t i;
+
+    if (!input || (!input->devices && input->device_count) ||
+        input->device_count > LH_INPUT_MAX_DEVICES)
+        return;
+
+    for (i = 0; i < input->device_count; ++i) {
+        if (input->devices[i].fd >= 0)
+            input->devices[i].decoder.dropped = 1;
+    }
+}
+
 static int desktop_input_event(const LhInputEvent *event, void *context)
 {
     DesktopInput *input = context;
@@ -2337,6 +2351,61 @@ int lh_drm_desktop_input_self_test(void)
         desktop_test_set_device_key(&aggregate_devices[0], BTN_LEFT, 0);
         aggregate_devices[0].decoder.dropped = 0;
     }
+    /*
+     * A directory-level hotplug rescan invalidates every old descriptor.
+     * Mark every device dropped before dispatch so stale pressed bits cannot
+     * keep a client key/button capture alive after those descriptors close.
+     */
+    {
+        LhInputEvent key = {
+            .kind = LH_INPUT_KEY,
+            .code = KEY_C,
+            .value = 1
+        };
+        LhInputEvent pointer_button = {
+            .kind = LH_INPUT_POINTER_BUTTON,
+            .code = BTN_RIGHT,
+            .value = 1
+        };
+        LhInputEvent dropped = {
+            .kind = LH_INPUT_SYN_DROPPED,
+            .code = SYN_DROPPED,
+            .value = 0,
+            .time_us = 0
+        };
+
+        desktop_test_set_device_key(&aggregate_devices[0], KEY_C, 1);
+        if (desktop_input_event(&key, &input) != 0 ||
+            input.key_targets[KEY_C] != app_id)
+            goto done;
+        desktop_test_set_device_key(&aggregate_devices[1], BTN_RIGHT, 1);
+        if (desktop_input_event(&pointer_button, &input) != 0 ||
+            input.pointer_button_targets[BTN_RIGHT] != app_id)
+            goto done;
+
+        protocol.clients[0].output_head = 0;
+        protocol.clients[0].output_count = 0;
+        protocol.clients[1].output_head = 0;
+        protocol.clients[1].output_count = 0;
+        desktop_input_mark_devices_dropped(&input);
+        if (!aggregate_devices[0].decoder.dropped ||
+            !aggregate_devices[1].decoder.dropped ||
+            desktop_input_event(&dropped, &input) != 0 ||
+            input.key_targets[KEY_C] != 0 ||
+            input.pointer_button_targets[BTN_RIGHT] != 0 ||
+            protocol.clients[0].output_count != 3 ||
+            protocol.clients[0].output[0].event_kind != LH_INPUT_KEY ||
+            protocol.clients[0].output[0].event_code != KEY_C ||
+            protocol.clients[0].output[0].event_value != 0 ||
+            protocol.clients[0].output[1].event_kind !=
+                LH_INPUT_POINTER_BUTTON ||
+            protocol.clients[0].output[1].event_code != BTN_RIGHT ||
+            protocol.clients[0].output[1].event_value != 0 ||
+            protocol.clients[0].output[2].event_kind !=
+                LH_INPUT_SYN_DROPPED)
+            goto done;
+    }
+
     input.devices = NULL;
     input.device_count = 0;
 
@@ -3211,6 +3280,7 @@ int lh_drm_compositor_run(const char *path)
                     .value = 0,
                     .time_us = 0
                 };
+                desktop_input_mark_devices_dropped(&input);
                 (void)desktop_input_event(&lost_input, &input);
                 lh_input_devices_close(input_devices, (size_t)input_count);
                 input_count = lh_input_discover(input_devices,
