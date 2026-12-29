@@ -147,6 +147,10 @@ static int receive_packet_fd(int fd, LhProtocolMessage *message,
         fd_count > (received_fd ? 1u : 0u)) {
         if (retained_fd >= 0)
             close(retained_fd);
+        fprintf(stderr,
+                "CLIENT_PACKET_REJECT received=%zd expected=%zu flags=%d fd_count=%u has_fd_target=%d\n",
+                received, sizeof(*message), header.msg_flags, fd_count,
+                received_fd != NULL);
         errno = EPROTO;
         return -1;
     }
@@ -260,11 +264,18 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
                 close(client->fd);
                 client->fd = -1;
             }
+            fprintf(stderr,
+                    "CLIENT_TRANSACT_REJECT stage=receive errno=%d type=%u window=%u\n",
+                    saved, message->type, message->window_id);
             errno = saved;
             return -1;
         }
         if (message->magic != LH_PROTOCOL_MAGIC ||
             message->version != LH_PROTOCOL_VERSION) {
+            fprintf(stderr,
+                    "CLIENT_TRANSACT_REJECT stage=header magic=%08x version=%u expected_magic=%08x expected_version=%u\n",
+                    message->magic, message->version,
+                    LH_PROTOCOL_MAGIC, LH_PROTOCOL_VERSION);
             close(client->fd);
             client->fd = -1;
             errno = EPROTO;
@@ -272,6 +283,9 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
         }
         if (message->type == LH_PROTOCOL_EVENT) {
             if (packet_fd >= 0) {
+                fprintf(stderr,
+                        "CLIENT_TRANSACT_REJECT stage=event-fd type=%u fd=%d\n",
+                        message->event_kind, packet_fd);
                 close(packet_fd);
                 close(client->fd);
                 client->fd = -1;
@@ -279,6 +293,10 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
                 return -1;
             }
             if (message->window_id != client->window_id) {
+                fprintf(stderr,
+                        "CLIENT_TRANSACT_REJECT stage=event-window event=%u reply_window=%u client_window=%u\n",
+                        message->event_kind, message->window_id,
+                        client->window_id);
                 close(client->fd);
                 client->fd = -1;
                 errno = EPROTO;
@@ -295,6 +313,10 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
         }
         if (message->type != expected_type ||
             (packet_fd >= 0 && expected_type != LH_PROTOCOL_CLIPBOARD_GET)) {
+            fprintf(stderr,
+                    "CLIENT_TRANSACT_REJECT stage=type expected=%u actual=%u status=%d window=%u client_window=%u packet_fd=%d\n",
+                    expected_type, message->type, message->status,
+                    message->window_id, client->window_id, packet_fd);
             if (packet_fd >= 0)
                 close(packet_fd);
             close(client->fd);
@@ -309,6 +331,9 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
             return -1;
         }
         if (expected_type == LH_PROTOCOL_CLIPBOARD_GET && packet_fd < 0) {
+            fprintf(stderr,
+                    "CLIENT_TRANSACT_REJECT stage=get-missing-fd status=%d window=%u\n",
+                    message->status, message->window_id);
             close(client->fd);
             client->fd = -1;
             errno = EPROTO;
@@ -322,6 +347,9 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
         if (expected_type != LH_PROTOCOL_CREATE &&
             expected_type != LH_PROTOCOL_DESTROY &&
             message->window_id != client->window_id) {
+            fprintf(stderr,
+                    "CLIENT_TRANSACT_REJECT stage=steady-window expected_type=%u reply_window=%u client_window=%u\n",
+                    expected_type, message->window_id, client->window_id);
             if (packet_fd >= 0)
                 close(packet_fd);
             close(client->fd);
@@ -345,6 +373,9 @@ static int transact_with_fd(LhClient *client, LhProtocolMessage *message,
         (expected_type != LH_PROTOCOL_CREATE &&
          expected_type != LH_PROTOCOL_DESTROY &&
          message->window_id != client->window_id)) {
+        fprintf(stderr,
+                "CLIENT_TRANSACT_REJECT stage=transition expected_type=%u reply_window=%u client_window=%u\n",
+                expected_type, message->window_id, client->window_id);
         errno = EPROTO;
         return -1;
     }
