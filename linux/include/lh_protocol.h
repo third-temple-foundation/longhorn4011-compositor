@@ -41,6 +41,12 @@ typedef enum LhProtocolType {
     LH_PROTOCOL_RESIZE = 11
 } LhProtocolType;
 
+typedef struct LhProtocolClipboardFormat {
+    char mime[LH_PROTOCOL_MIME_SIZE];
+    uint64_t offset;
+    uint64_t length;
+} LhProtocolClipboardFormat;
+
 typedef struct LhProtocolMessage {
     uint32_t magic;
     uint32_t version;
@@ -78,12 +84,6 @@ typedef struct LhProtocolEvent {
     uint32_t width;
     uint32_t height;
 } LhProtocolEvent;
-
-typedef struct LhProtocolClipboardFormat {
-    char mime[LH_PROTOCOL_MIME_SIZE];
-    uint64_t offset;
-    uint64_t length;
-} LhProtocolClipboardFormat;
 
 typedef enum LhProtocolResizeAction {
     LH_PROTOCOL_RESIZE_NORMAL = 0,
