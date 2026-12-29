@@ -114,10 +114,15 @@ static void page_flip_handler(int fd, unsigned int sequence,
     display->page_flip_pending = 0;
 }
 
+static int drm_monotonic_ms(int64_t *value);
+
 static int dispatch_page_flip(DrmDisplay *display,
                               drmEventContext *event_context, int timeout_ms)
 {
     struct pollfd descriptor;
+    int64_t deadline_ms;
+    int64_t now_ms;
+    int first_poll = 1;
     int rc;
 
     if (!display || !event_context || timeout_ms < 0) {
@@ -126,12 +131,35 @@ static int dispatch_page_flip(DrmDisplay *display,
     }
     if (!display->page_flip_pending)
         return 0;
+    if (drm_monotonic_ms(&now_ms) != 0)
+        return -1;
+    if (now_ms > INT64_MAX - (int64_t)timeout_ms) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    deadline_ms = now_ms + (int64_t)timeout_ms;
+
     descriptor.fd = display->fd;
     descriptor.events = POLLIN;
     descriptor.revents = 0;
-    do {
-        rc = poll(&descriptor, 1, timeout_ms);
-    } while (rc < 0 && errno == EINTR);
+    for (;;) {
+        int remaining_ms;
+
+        if (drm_monotonic_ms(&now_ms) != 0)
+            return -1;
+        if (now_ms >= deadline_ms) {
+            if (!first_poll)
+                return 0;
+            remaining_ms = 0;
+        } else {
+            remaining_ms = (int)(deadline_ms - now_ms);
+        }
+        rc = poll(&descriptor, 1, remaining_ms);
+        first_poll = 0;
+        if (rc < 0 && errno == EINTR)
+            continue;
+        break;
+    }
     if (rc < 0)
         return -1;
     if (rc == 0)
@@ -143,6 +171,215 @@ static int dispatch_page_flip(DrmDisplay *display,
     if (descriptor.revents & POLLIN)
         return drmHandleEvent(display->fd, event_context);
     return 0;
+}
+
+static volatile sig_atomic_t g_page_flip_test_signals;
+
+static void on_page_flip_test_signal(int signo)
+{
+    (void)signo;
+    ++g_page_flip_test_signals;
+}
+
+static int drm_monotonic_ms(int64_t *value)
+{
+    struct timespec now;
+
+    if (!value || clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return -1;
+    if (now.tv_sec < 0 ||
+        now.tv_sec > (INT64_MAX - INT64_C(999)) / INT64_C(1000)) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    *value = (int64_t)now.tv_sec * INT64_C(1000) +
+             (int64_t)now.tv_nsec / INT64_C(1000000);
+    return 0;
+}
+
+/* Repeated signals must not restart the page-flip poll timeout. */
+static int page_flip_eintr_deadline_self_test(void)
+{
+    int event_pipe[2] = {-1, -1};
+    int ready_pipe[2] = {-1, -1};
+    int go_pipe[2] = {-1, -1};
+    struct sigaction action;
+    struct sigaction old_action;
+    DrmDisplay display;
+    drmEventContext event_context;
+    pid_t child = -1;
+    pid_t waited;
+    int child_status = 0;
+    int action_installed = 0;
+    int64_t start_ms = 0;
+    int64_t end_ms = 0;
+    int elapsed_ms = -1;
+    char marker = 'R';
+    int rc = -1;
+    int result = 1;
+    const char *stage;
+
+    memset(&display, 0, sizeof(display));
+    memset(&event_context, 0, sizeof(event_context));
+    event_context.version = DRM_EVENT_CONTEXT_VERSION;
+    event_context.page_flip_handler = page_flip_handler;
+    display.fd = -1;
+    display.page_flip_pending = 1;
+    g_page_flip_test_signals = 0;
+
+    stage = "create event pipe";
+    if (pipe(event_pipe) != 0)
+        goto done;
+    stage = "create ready pipe";
+    if (pipe(ready_pipe) != 0)
+        goto done;
+    stage = "create go pipe";
+    if (pipe(go_pipe) != 0)
+        goto done;
+
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = on_page_flip_test_signal;
+    sigemptyset(&action.sa_mask);
+    stage = "install test signal handler";
+    if (sigaction(SIGALRM, &action, &old_action) != 0)
+        goto done;
+    action_installed = 1;
+
+    stage = "fork signal source";
+    child = fork();
+    if (child < 0)
+        goto done;
+    if (child == 0) {
+        struct timespec delay = {0, 10000000L};
+        pid_t parent = getppid();
+        unsigned int i;
+        ssize_t count;
+
+        close(event_pipe[0]);
+        close(ready_pipe[0]);
+        close(go_pipe[1]);
+        if (write(ready_pipe[1], &marker, 1) != 1)
+            _exit(2);
+        do {
+            count = read(go_pipe[0], &marker, 1);
+        } while (count < 0 && errno == EINTR);
+        close(ready_pipe[1]);
+        close(go_pipe[0]);
+        if (count != 1)
+            _exit(3);
+        for (i = 0; i < 80; ++i) {
+            struct timespec remaining = delay;
+            while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
+                ;
+            if (kill(parent, SIGALRM) != 0)
+                _exit(4);
+        }
+        for (;;)
+            (void)pause();
+    }
+
+    close(ready_pipe[1]);
+    ready_pipe[1] = -1;
+    close(go_pipe[0]);
+    go_pipe[0] = -1;
+
+    stage = "wait for signal source";
+    {
+        ssize_t count;
+        do {
+            count = read(ready_pipe[0], &marker, 1);
+        } while (count < 0 && errno == EINTR);
+        if (count != 1 || marker != 'R')
+            goto done;
+    }
+
+    display.fd = event_pipe[0];
+    stage = "measure start";
+    if (drm_monotonic_ms(&start_ms) != 0)
+        goto done;
+    stage = "start signal source";
+    marker = 'G';
+    if (write(go_pipe[1], &marker, 1) != 1)
+        goto done;
+    rc = dispatch_page_flip(&display, &event_context, 60);
+    stage = "measure end";
+    if (drm_monotonic_ms(&end_ms) != 0)
+        goto done;
+    elapsed_ms = (int)(end_ms - start_ms);
+    stage = "verify timeout result";
+    if (rc != 0 || !display.page_flip_pending ||
+        g_page_flip_test_signals == 0 || elapsed_ms > 250) {
+        fprintf(stderr,
+            "PAGE_FLIP_EINTR_DEADLINE_FAIL rc=%d pending=%u signals=%d elapsed_ms=%d\n",
+            rc, display.page_flip_pending,
+            (int)g_page_flip_test_signals, elapsed_ms);
+        goto done;
+    }
+
+    (void)kill(child, SIGTERM);
+    do {
+        waited = waitpid(child, &child_status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited != child) {
+        child = -1;
+        fprintf(stderr, "PAGE_FLIP_TEST_CHILD_REAP_FAIL errno=%d\n", errno);
+        goto done;
+    }
+    child = -1;
+
+    {
+        struct drm_event_vblank flip_event;
+
+        memset(&flip_event, 0, sizeof(flip_event));
+        flip_event.base.type = DRM_EVENT_FLIP_COMPLETE;
+        flip_event.base.length = sizeof(flip_event);
+        flip_event.user_data = (uint64_t)(uintptr_t)&display;
+        display.front_buffer = 0;
+        display.pending_buffer = 1;
+        display.page_flip_pending = 1;
+        stage = "write nonblocking flip event";
+        if (write(event_pipe[1], &flip_event, sizeof(flip_event)) !=
+            (ssize_t)sizeof(flip_event))
+            goto done;
+        stage = "dispatch nonblocking flip event";
+        rc = dispatch_page_flip(&display, &event_context, 0);
+        if (rc != 0 || display.front_buffer != 1 ||
+            display.page_flip_pending) {
+            fprintf(stderr,
+                "PAGE_FLIP_NONBLOCKING_EVENT_FAIL rc=%d front=%u pending=%u\n",
+                rc, display.front_buffer, display.page_flip_pending);
+            goto done;
+        }
+    }
+    printf("PAGE_FLIP_EINTR_DEADLINE_TEST=PASS elapsed_ms=%d signals=%d\n",
+           elapsed_ms, (int)g_page_flip_test_signals);
+    result = 0;
+
+done:
+    if (child > 0) {
+        (void)kill(child, SIGTERM);
+        do {
+            waited = waitpid(child, &child_status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited != child) {
+            fprintf(stderr, "PAGE_FLIP_TEST_CHILD_REAP_FAIL errno=%d\n", errno);
+            result = 1;
+        }
+    }
+    if (action_installed && sigaction(SIGALRM, &old_action, NULL) != 0) {
+        perror("restore SIGALRM handler after page-flip test");
+        result = 1;
+    }
+    if (event_pipe[0] >= 0) close(event_pipe[0]);
+    if (event_pipe[1] >= 0) close(event_pipe[1]);
+    if (ready_pipe[0] >= 0) close(ready_pipe[0]);
+    if (ready_pipe[1] >= 0) close(ready_pipe[1]);
+    if (go_pipe[0] >= 0) close(go_pipe[0]);
+    if (go_pipe[1] >= 0) close(go_pipe[1]);
+    if (result != 0 && stage)
+        fprintf(stderr, "PAGE_FLIP_EINTR_TEST_SETUP_FAIL stage=%s errno=%d (%s)\n",
+                stage, errno, strerror(errno));
+    return result;
 }
 
 static void print_drm_error(const char *operation, int rc)
@@ -541,6 +778,8 @@ int lh_drm_scanout_copy_self_test(void)
         if (flip.front_buffer != 1 || flip.page_flip_pending != 0)
             goto done;
     }
+    if (page_flip_eintr_deadline_self_test() != 0)
+        goto done;
     result = 0;
 done:
     return result;
