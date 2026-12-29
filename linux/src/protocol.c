@@ -631,9 +631,13 @@ static int receive_message(int fd, LhProtocolMessage *message,
     header.msg_control = control.bytes;
     header.msg_controllen = sizeof(control.bytes);
     received = recvmsg(fd, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-    if (received <= 0)
+    if (received < 0)
         return (int)received;
 
+    /*
+     * SCM_RIGHTS descriptors can accompany a zero-length SOCK_SEQPACKET
+     * record. Collect and close them before treating the record as EOF.
+     */
     for (cmsg = CMSG_FIRSTHDR(&header); cmsg;
          cmsg = CMSG_NXTHDR(&header, cmsg)) {
         size_t count, i;
@@ -653,6 +657,13 @@ static int receive_message(int fd, LhProtocolMessage *message,
         }
     }
 
+    if (received == 0) {
+        if (*received_fd >= 0)
+            close(*received_fd);
+        *received_fd = -1;
+        return 0;
+    }
+
     if (received != (ssize_t)sizeof(*message) ||
         (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || fd_count > 1) {
         if (*received_fd >= 0)
@@ -662,6 +673,86 @@ static int receive_message(int fd, LhProtocolMessage *message,
         return -2;
     }
     return (int)received;
+}
+
+static int receive_empty_packet_rights_self_test(void)
+{
+    int sockets[2] = {-1, -1};
+    int sentinel_fd = -1;
+    int source_fd = -1;
+    int probe_fd = -1;
+    int received_fd = -1;
+    int expected_reuse = -1;
+    int result = 1;
+    char byte = 0;
+    char control[CMSG_SPACE(sizeof(int))];
+    struct iovec vector;
+    struct msghdr header;
+    struct cmsghdr *cmsg;
+    LhProtocolMessage message;
+    ssize_t sent;
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC,
+                   0, sockets) != 0)
+        goto done;
+    sentinel_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    source_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (sentinel_fd < 0 || source_fd < 0)
+        goto done;
+    expected_reuse = source_fd;
+
+    memset(&header, 0, sizeof(header));
+    memset(control, 0, sizeof(control));
+    vector.iov_base = &byte;
+    vector.iov_len = 0;
+    header.msg_iov = &vector;
+    header.msg_iovlen = 1;
+    header.msg_control = control;
+    header.msg_controllen = sizeof(control);
+    cmsg = CMSG_FIRSTHDR(&header);
+    if (!cmsg)
+        goto done;
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(source_fd));
+    memcpy(CMSG_DATA(cmsg), &source_fd, sizeof(source_fd));
+
+    sent = sendmsg(sockets[0], &header, MSG_NOSIGNAL);
+    if (sent != 0)
+        goto done;
+    close(source_fd);
+    source_fd = -1;
+
+    if (receive_message(sockets[1], &message, &received_fd) != 0 ||
+        received_fd >= 0)
+        goto done;
+
+    /* The next open must reuse the descriptor installed by recvmsg. */
+    probe_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (probe_fd < 0 || probe_fd != expected_reuse)
+        goto done;
+
+    puts("PROTOCOL_EMPTY_RIGHTS_CLEANUP=PASS");
+    result = 0;
+
+done:
+    if (probe_fd >= 0)
+        close(probe_fd);
+    if (received_fd >= 0)
+        close(received_fd);
+    if (source_fd >= 0)
+        close(source_fd);
+    if (sentinel_fd >= 0)
+        close(sentinel_fd);
+    if (sockets[0] >= 0)
+        close(sockets[0]);
+    if (sockets[1] >= 0)
+        close(sockets[1]);
+    if (result != 0)
+        fprintf(stderr,
+                "PROTOCOL_EMPTY_RIGHTS_CLEANUP=FAIL errno=%d (%s) expected_fd=%d probe_fd=%d\\n",
+                errno, strerror(errno), expected_reuse, probe_fd);
+    return result;
 }
 
 static int validate_message(const LhProtocolMessage *message)
@@ -1456,6 +1547,8 @@ int lh_protocol_overflow_self_test(void)
 
     memset(&compositor, 0, sizeof(compositor));
     lh_protocol_server_init(&server);
+    if (receive_empty_packet_rights_self_test() != 0)
+        goto done;
     if (lh_compositor_init(&compositor, 32, 24, 0) != 0)
         goto done;
     if (lh_compositor_window_create(&compositor, 2, 3, 8, 6,
