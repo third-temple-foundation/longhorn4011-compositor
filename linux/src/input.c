@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #define BPL ((unsigned int)(sizeof(unsigned long)*CHAR_BIT))
@@ -369,7 +370,7 @@ static int input_poll_deadline_self_test(void)
   int active=input_poll_remaining_ms(10000,cases[i].now,&timeout_ms);
   if(active!=cases[i].expected_active||
      timeout_ms!=cases[i].expected_timeout){
-   fprintf(stderr,"INPUT_POLL_DEADLINE_FAIL case=%zu active=%d timeout=%d\\n",
+   fprintf(stderr,"INPUT_POLL_DEADLINE_FAIL case=%zu active=%d timeout=%d\n",
            i,active,timeout_ms);
    return -1;
   }
@@ -378,14 +379,14 @@ static int input_poll_deadline_self_test(void)
  for(i=0;i<10000;i++){
   int active=input_poll_remaining_ms(10000,(int64_t)i,&timeout_ms);
   if(active!=1||timeout_ms!=(int)(10000-i)){
-   fprintf(stderr,"INPUT_POLL_INTERRUPT_FLOOD_FAIL elapsed=%zu timeout=%d\\n",
+   fprintf(stderr,"INPUT_POLL_INTERRUPT_FLOOD_FAIL elapsed=%zu timeout=%d\n",
            i,timeout_ms);
    return -1;
   }
  }
  errno=0;
  if(input_poll_remaining_ms(-1,0,&timeout_ms)!=-1||errno!=EINVAL){
-  fprintf(stderr,"INPUT_POLL_INVALID_DEADLINE_FAIL errno=%d\\n",errno);
+  fprintf(stderr,"INPUT_POLL_INVALID_DEADLINE_FAIL errno=%d\n",errno);
   return -1;
  }
  return 0;
