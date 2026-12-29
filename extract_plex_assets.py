@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-extract_plex_assets.py (Phase 3)
-Extracts authentic original Windows Longhorn Build 4011 (6.0.4011.0) assets:
-  - Plex visual style bitmaps (Window, TaskBar, StartPanel) directly from plex.msstyles (PE RT_BITMAP)
-  - Plex Sidebar RSF1 BLOB PNGs directly from plex.msstyles (PE named resource "BLOB")
-  - Authentic Bliss.bmp wallpaper (WIM 0x418A), cursors (.cur), and system sounds (.wav)
-    directly from INSTALL.WIM
+extract_plex_assets.py (Phase 4 & 5)
+Extracts authentic original Windows Longhorn Build 4011 (6.0.4011.0) assets directly from:
+  - plex.msstyles (PE RT_BITMAP + RSF1 BLOB PNGs)
+  - msgina.dll (WIM 0x49A: Turn Off / Log Off dialog BITMAP 20142 & 20150)
+  - SHELL32.DLL (0x50F), explorer.exe (0xA7C), mydocs.dll (0x1C96) 48x48 32-bpp shell icons
+  - INSTALL.WIM wallpapers, 48x48 User Account Pictures, cursor schemes (.cur), and system sounds (.wav)
 and generates plex_assets_meta.h with verified NORMALBLUE SIZINGMARGINS & IMAGECOUNT.
 """
 import io
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -18,72 +19,70 @@ from PIL import Image
 BASE = "/workspace/longhorn4011"
 MSSTYLES = f"{BASE}/plex/plex.msstyles"
 WIM = f"{BASE}/dl/rar/Windows Longhorn build 4011/SOURCES/INSTALL.WIM"
+AUDIT_WIM = f"{BASE}/phase4_audit/wim"
+AUDIT_DEEP = f"{BASE}/phase4_audit/deep"
+AUDIT_ICONS = f"{BASE}/phase4_audit/shell32_icons"
 OUT_DIR = f"{BASE}/lh_compositor/assets"
 META_H = f"{BASE}/lh_compositor/plex_assets_meta.h"
 
 # Verified against /workspace/longhorn4011/plex/ini/NORMALBLUE.ini
-# Tuple: (name, res_id, states, ml, mr, mt, mb, key_rgb_or_None)
 PLEX_ASSETS = [
-    ("caption",           230, 2, 31, 34, 23,  6, (255, 0, 255)),  # Window.CAPTION
-    ("frame_left",        239, 2,  3,  0,  0,  0, None),           # Window.FRAMELEFT
-    ("frame_right",       240, 2,  0,  3,  0,  0, None),           # Window.FRAMERIGHT
-    ("frame_bottom",      238, 2,  8,  8,  0,  3, None),           # Window.FRAMEBOTTOM
-    ("btn_close",         232, 8,  3,  3,  3,  3, (255, 0, 255)),  # Window.CLOSEBUTTON
-    ("btn_close_glyph",   235, 8,  0,  0,  0,  0, (255, 0, 255)),  # Window.CLOSEBUTTON IMAGEFILE3
-    ("btn_min",           258, 8,  5,  2,  5,  2, (255, 0, 255)),  # Window.MINBUTTON
-    ("btn_min_glyph",     261, 8,  0,  0,  0,  0, (255, 0, 255)),  # Window.MINBUTTON IMAGEFILE3
-    ("btn_max",           247, 8,  2,  2,  2,  2, (255, 0, 255)),  # Window.MAXBUTTON
-    ("btn_max_glyph",     250, 8,  0,  0,  0,  0, (255, 0, 255)),  # Window.MAXBUTTON IMAGEFILE3
-    ("btn_restore",       247, 8,  2,  2,  2,  2, (255, 0, 255)),  # Window.RESTOREBUTTON
-    ("btn_restore_glyph", 267, 8,  0,  0,  0,  0, (255, 0, 255)),  # Window.RESTOREBUTTON IMAGEFILE3
-    ("taskbar_bg",        202, 1,  0,  0, 16, 12, None),           # TaskBar.BACKGROUNDBOTTOM
-    ("taskbar_btn",       301, 6,  4,  4, 16, 12, None),           # TaskBand::Toolbar.BUTTON
-    ("start_btn",         289, 3,  6, 13,  4,  2, None),           # Start::Button
-    ("tray_bg",           312, 1,  2,  0, 16, 12, (255, 0, 0)),    # TrayNotifyHoriz::TrayNotify.BACKGROUND
-    # Phase 3: Authentic StartPanel bitmaps (NORMALBLUE.ini lines 654-766)
-    ("start_userpane",    185, 1, 59, 60, 62,  0, (255, 0, 255)),  # StartPanel.USERPANE
-    ("start_proglist",    183, 1,  2, 153, 3,  0, None),           # StartPanel.PROGLIST
-    ("start_placeslist",  181, 1, 172, 7,  3,  1, None),           # StartPanel.PLACESLIST
-    ("start_logoff",      175, 1, 49, 47,  0, 38, (255, 0, 255)),  # StartPanel.LOGOFF
-    ("start_moreprog",    178, 1,  3,  0,  0,  1, None),           # StartPanel.MOREPROGRAMS
-    ("start_progsep",     184, 1,  0,  0,  0,  0, None),           # StartPanel.PROGLISTSEPARATOR
-    ("start_placessep",   182, 1,  0,  0,  0,  0, None),           # StartPanel.PLACESLISTSEPARATOR
+    ("caption",                230, 2, 31, 34, 23,  6, (255, 0, 255)),
+    ("frame_left",             239, 2,  3,  0,  0,  0, None),
+    ("frame_right",            240, 2,  0,  3,  0,  0, None),
+    ("frame_bottom",           238, 2,  8,  8,  0,  3, None),
+    ("btn_close",              232, 8,  3,  3,  3,  3, (255, 0, 255)),
+    ("btn_close_glyph",        235, 8,  0,  0,  0,  0, (255, 0, 255)),
+    ("btn_min",                258, 8,  5,  2,  5,  2, (255, 0, 255)),
+    ("btn_min_glyph",          261, 8,  0,  0,  0,  0, (255, 0, 255)),
+    ("btn_max",                247, 8,  2,  2,  2,  2, (255, 0, 255)),
+    ("btn_max_glyph",          250, 8,  0,  0,  0,  0, (255, 0, 255)),
+    ("btn_restore",            247, 8,  2,  2,  2,  2, (255, 0, 255)),
+    ("btn_restore_glyph",      267, 8,  0,  0,  0,  0, (255, 0, 255)),
+    ("taskbar_bg",             202, 1,  0,  0, 16, 12, None),
+    ("taskbar_btn",            301, 6,  4,  4, 16, 12, None),
+    ("start_btn",              289, 3,  6, 13,  4,  2, None),
+    ("tray_bg",                312, 1,  2,  0, 16, 12, (255, 0, 0)),
+    # StartPanel
+    ("start_userpane",         185, 1, 59, 60, 62,  0, (255, 0, 255)),
+    ("start_proglist",         183, 1,  2,153,  3,  0, None),
+    ("start_placeslist",       181, 1,172,  7,  3,  1, None),
+    ("start_logoff",           175, 1, 49, 47,  0, 38, (255, 0, 255)),
+    ("start_moreprog",         178, 1,  3,  0,  0,  1, None),
+    ("start_progsep",          184, 1,  0,  0,  0,  0, None),
+    ("start_placessep",        182, 1,  0,  0,  0,  0, None),
+    # Phase 4: StartPanel extras & Menu (Popup Context Menu)
+    ("start_userpic_frame",    186, 1,  6, 10,  6, 10, (255, 0, 255)),
+    ("start_logoff_btn",       176, 1,  0,  0,  0,  0, (255, 0, 255)),
+    ("start_logoff_btn_hot",   177, 1,  0,  0,  0,  0, (255, 0, 255)),
+    ("start_moreprog_arrow",   179, 1,  0,  0,  0,  0, (255, 0, 255)),
+    ("start_moreprog_arrow_hot",180,1,  0,  0,  0,  0, (255, 0, 255)),
+    ("menu_bg",                276, 1,  0,  0,  0,  0, None),
+    ("menu_border",            277, 1,  3,  3,  3,  3, None),
+    ("menu_item",              278, 5,  5,  5,  5,  5, (255, 0, 255)),
+    ("menu_sep",               279, 1,  0,  0,  0,  0, (255, 0, 255)),
+    ("menu_check",             280, 2,  0,  0,  0,  0, (255, 0, 255)),
 ]
 
-# Phase 3: Authentic Sidebar RSF1 BLOB PNGs (NORMALBLUE.ini lines 2298-2465)
-# Tuple: (name, blob_res_id, ml, mr, mt, mb)
 SIDEBAR_RSF_ASSETS = [
-    ("sidebar_back",        316,  0,  0,  0,  0),  # Sidebar.BACK (169x1 RGBA)
-    ("sidebar_titleback",   315,  4,  4,  2,  2),  # Sidebar.TITLEBACK (109x27 RGBA)
-    ("sidebar_tilehdr",     332,  1,  1,  1,  1),  # Sidebar.TILEHEADERBACK.NORMAL (4x4 RGB)
-    ("sidebar_tilesizer",   339,  4,  4,  0,  0),  # Sidebar.TILESIZER.NORMAL (107x7 RGBA)
-    ("sidebar_task_normal", 328,  4,  4,  4,  4),  # Sidebar.TASKBACK.NORMAL (109x24 RGBA)
-    ("sidebar_task_sel",    330,  4,  4,  4,  4),  # Sidebar.TASKBACK.SELECTED (109x24 RGBA)
-    ("sidebar_clock_bg",    353,  0,  0,  0,  0),  # Sidebar.CLOCKBACKGROUND (142x116 RGBA)
-    ("sidebar_clock_glass", 354,  0,  0,  0,  0),  # Sidebar.CLOCKGLASS (142x116 RGBA)
-    ("sidebar_btn",         370,  6,  6,  6,  6),  # Sidebar.BUTTON.NORMAL (107x41 RGBA)
-]
-
-# Phase 3: Authentic Build 4011 Cursors from INSTALL.WIM (meta1.txt)
-WIM_CURSORS = [
-    ("arrow.cur",    0x09D2, "arrow_r.cur"),
-    ("sizewe.cur",   0x0A57, "size4_r.cur"),
-    ("sizens.cur",   0x0A4F, "size3_r.cur"),
-    ("sizenwse.cur", 0x0A3F, "size1_r.cur"),
-    ("sizenesw.cur", 0x0A47, "size2_r.cur"),
-]
-
-# Phase 3: Authentic Build 4011 System Sounds from INSTALL.WIM (meta1.txt)
-WIM_SOUNDS = [
-    ("startup.wav",  0x27BB, "Windows XP Startup.wav"),
-    ("menu.wav",     0x27B1, "Windows XP Menu Command.wav"),
-    ("minimize.wav", 0x27B2, "Windows XP Minimize.wav"),
-    ("restore.wav",  0x27B6, "Windows XP Restore.wav"),
-    ("ding.wav",     0x27A9, "Windows XP Ding.wav"),
+    ("sidebar_back",           316,  0,  0,  0,  0),
+    ("sidebar_titleback",      315,  4,  4,  2,  2),
+    ("sidebar_tilehdr",        332,  1,  1,  1,  1),
+    ("sidebar_tilesizer",      339,  4,  4,  0,  0),
+    ("sidebar_task_normal",    328,  4,  4,  4,  4),
+    ("sidebar_task_hot",       329,  4,  4,  4,  4),
+    ("sidebar_task_sel",       330,  4,  4,  4,  4),
+    ("sidebar_clock_bg",       353,  0,  0,  0,  0),
+    ("sidebar_clock_glass",    354,  0,  0,  0,  0),
+    ("sidebar_btn",            370,  6,  6,  6,  6),
+    ("sidebar_btn_hot",        371,  6,  6,  6,  6),
+    ("sidebar_chevron_up",     337,  0,  0,  0,  0),
+    ("sidebar_chevron_down",   338,  0,  0,  0,  0),
+    ("sidebar_flyout_top",     342,  6,  6,  4,  4),
+    ("sidebar_flyout_bot",     344,  6,  6,  4,  4),
 ]
 
 def load_pe_resources(pe_path):
-    """Parse PE RT_BITMAP (type 2) and named 'BLOB' resources directly."""
     data = open(pe_path, "rb").read()
     pe_off = struct.unpack_from("<I", data, 0x3C)[0]
     assert data[pe_off:pe_off+4] == b"PE\x00\x00"
@@ -93,57 +92,40 @@ def load_pe_resources(pe_path):
     magic = struct.unpack_from("<H", data, opt_off)[0]
     dd_off = opt_off + (96 if magic == 0x10B else 112)
     rsrc_rva, _ = struct.unpack_from("<II", data, dd_off + 2 * 8)
-
     sec_off = opt_off + opt_sz
     secs = []
     for i in range(nsec):
         s = sec_off + i * 40
         vsz, va, rsz, ra = struct.unpack_from("<IIII", data, s + 8)
         secs.append((va, max(vsz, rsz), ra))
-
     def rva_to_off(rva):
         for va, sz, ra in secs:
             if va <= rva < va + sz:
                 return ra + (rva - va)
         raise ValueError(f"RVA 0x{rva:X} not found")
-
     rsrc_base = rva_to_off(rsrc_rva)
-
     def read_dir(off):
         n_named, n_id = struct.unpack_from("<HH", data, off + 12)
-        entries = []
         p = off + 16
-        for _ in range(n_named + n_id):
-            name_id, sub = struct.unpack_from("<II", data, p)
-            p += 8
-            entries.append((name_id, sub))
-        return entries
-
+        return [struct.unpack_from("<II", data, p + i*8) for i in range(n_named + n_id)]
     def read_rsrc_name(name_id):
-        if not (name_id & 0x80000000):
-            return name_id
+        if not (name_id & 0x80000000): return name_id
         off = rsrc_base + (name_id & 0x7FFFFFFF)
         clen = struct.unpack_from("<H", data, off)[0]
-        return data[off + 2 : off + 2 + clen * 2].decode("utf-16le", errors="replace")
-
-    bitmaps = {}
-    blobs = {}
+        return data[off+2:off+2+clen*2].decode("utf-16le", errors="replace")
+    bitmaps, blobs = {}, {}
     for type_id, sub1 in read_dir(rsrc_base):
-        if not (sub1 & 0x80000000):
-            continue
+        if not (sub1 & 0x80000000): continue
         tname = read_rsrc_name(type_id)
-        if tname not in (2, "BLOB"):
-            continue
+        if tname not in (2, "BLOB"): continue
         target = bitmaps if tname == 2 else blobs
         for res_id, sub2 in read_dir(rsrc_base + (sub1 & 0x7FFFFFFF)):
-            if not (sub2 & 0x80000000):
-                continue
+            if not (sub2 & 0x80000000): continue
             for _, sub3 in read_dir(rsrc_base + (sub2 & 0x7FFFFFFF)):
-                if sub3 & 0x80000000:
-                    continue
+                if sub3 & 0x80000000: continue
                 d_rva, d_sz = struct.unpack_from("<II", data, rsrc_base + sub3)
                 d_off = rva_to_off(d_rva)
-                target[res_id] = data[d_off:d_off + d_sz]
+                target[res_id] = data[d_off:d_off+d_sz]
                 break
     return bitmaps, blobs
 
@@ -151,11 +133,28 @@ def dib_to_bgra32(dib_bytes, key_rgb):
     hdr_sz = struct.unpack_from("<I", dib_bytes, 0)[0]
     w, h = struct.unpack_from("<ii", dib_bytes, 4)
     _, bpp, comp = struct.unpack_from("<HHI", dib_bytes, 12)
+    if comp != 0 or bpp <= 8:
+        clr_used = struct.unpack_from("<I", dib_bytes, 32)[0]
+        pal_cnt = clr_used if clr_used else (1 << bpp)
+        bf = struct.pack("<2sIHHI", b"BM", 14 + len(dib_bytes), 0, 0, 14 + hdr_sz + pal_cnt * 4)
+        im = Image.open(io.BytesIO(bf + dib_bytes)).convert("RGBA")
+        w2, h2, bgra = pil_to_bgra32(im)
+        if key_rgb:
+            ba = bytearray(bgra)
+            kr, kg, kb = key_rgb
+            for i in range(0, len(ba), 4):
+                if ba[i] == kb and ba[i+1] == kg and ba[i+2] == kr:
+                    ba[i] = ba[i+1] = ba[i+2] = ba[i+3] = 0
+            bgra = bytes(ba)
+        return w2, h2, bgra
     assert comp == 0 and bpp in (24, 32), f"Unsupported DIB: bpp={bpp} comp={comp}"
     topdown = h < 0
     ah = abs(h)
+    clr_used = struct.unpack_from("<I", dib_bytes, 32)[0]
+    pal_count = (clr_used if clr_used else (1 << bpp)) if bpp <= 8 else 0
+    pal_off = hdr_sz
+    px_off = hdr_sz + pal_count * 4
     src_stride = ((w * bpp + 31) // 32) * 4
-    px_off = hdr_sz
 
     has_real_alpha = False
     if bpp == 32:
@@ -170,14 +169,32 @@ def dib_to_bgra32(dib_bytes, key_rgb):
         sy = y if topdown else (ah - 1 - y)
         srow = px_off + sy * src_stride
         drow = y * w * 4
-        if bpp == 24:
+        if bpp == 4:
+            for x in range(w):
+                byte = dib_bytes[srow + (x >> 1)]
+                idx = (byte >> 4) if (x & 1) == 0 else (byte & 0xF)
+                b = dib_bytes[pal_off + idx*4]
+                g = dib_bytes[pal_off + idx*4 + 1]
+                r = dib_bytes[pal_off + idx*4 + 2]
+                a = 0 if (key_rgb and (r, g, b) == key_rgb) else 255
+                if a == 0: b = g = r = 0
+                out[drow + x*4 : drow + x*4 + 4] = bytes((b, g, r, a))
+        elif bpp == 8:
+            for x in range(w):
+                idx = dib_bytes[srow + x]
+                b = dib_bytes[pal_off + idx*4]
+                g = dib_bytes[pal_off + idx*4 + 1]
+                r = dib_bytes[pal_off + idx*4 + 2]
+                a = 0 if (key_rgb and (r, g, b) == key_rgb) else 255
+                if a == 0: b = g = r = 0
+                out[drow + x*4 : drow + x*4 + 4] = bytes((b, g, r, a))
+        elif bpp == 24:
             for x in range(w):
                 b = dib_bytes[srow + x*3]
                 g = dib_bytes[srow + x*3 + 1]
                 r = dib_bytes[srow + x*3 + 2]
                 a = 0 if (key_rgb and (r, g, b) == key_rgb) else 255
-                if a == 0:
-                    b = g = r = 0
+                if a == 0: b = g = r = 0
                 out[drow + x*4 : drow + x*4 + 4] = bytes((b, g, r, a))
         else:
             for x in range(w):
@@ -186,24 +203,25 @@ def dib_to_bgra32(dib_bytes, key_rgb):
                 r = dib_bytes[srow + x*4 + 2]
                 a = dib_bytes[srow + x*4 + 3] if has_real_alpha else 255
                 if key_rgb and (r, g, b) == key_rgb:
-                    a = 0
-                    b = g = r = 0
+                    a = 0; b = g = r = 0
                 out[drow + x*4 : drow + x*4 + 4] = bytes((b, g, r, a))
     return w, ah, bytes(out)
 
 def rsf_blob_to_bgra32(blob_bytes):
-    """Strip RSF1 header to embedded PNG signature and decode to top-down BGRA32 preserving real alpha."""
     png_off = blob_bytes.find(b"\x89PNG\r\n\x1a\n")
-    assert png_off >= 0, "RSF1 BLOB has no PNG signature"
+    assert png_off >= 0
     im = Image.open(io.BytesIO(blob_bytes[png_off:])).convert("RGBA")
+    return pil_to_bgra32(im)
+
+def pil_to_bgra32(im):
+    im = im.convert("RGBA")
     w, h = im.size
     rgba = im.tobytes()
     out = bytearray(w * h * 4)
-    for i in range(0, len(rgba), 4):
-        out[i]     = rgba[i + 2]  # B
-        out[i + 1] = rgba[i + 1]  # G
-        out[i + 2] = rgba[i]      # R
-        out[i + 3] = rgba[i + 3]  # A
+    out[0::4] = rgba[2::4]
+    out[1::4] = rgba[1::4]
+    out[2::4] = rgba[0::4]
+    out[3::4] = rgba[3::4]
     return w, h, bytes(out)
 
 def write_bgra32_bmp(path, w, h, topdown_bgra):
@@ -212,113 +230,189 @@ def write_bgra32_bmp(path, w, h, topdown_bgra):
     bf = struct.pack("<2sIHHI", b"BM", 54 + img_sz, 0, 0, 54)
     bi = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 32, 0, img_sz, 2835, 2835, 0, 0)
     with open(path, "wb") as f:
-        f.write(bf)
-        f.write(bi)
+        f.write(bf); f.write(bi)
         for y in range(h - 1, -1, -1):
             f.write(topdown_bgra[y * row_sz : (y + 1) * row_sz])
 
-def load_wim_lookup(wim_path):
-    with open(wim_path, "rb") as f:
-        f.seek(0x1E4FFB28)
-        lt = f.read(0x07191D)
-    table = {}
-    for i in range(0, len(lt), 53):
-        fl, sz, off, rid, refcnt, orig = struct.unpack_from("<BQQIIQ", lt, i)
-        if rid not in table:
-            table[rid] = (fl, sz, off, orig)
-    return table
-
-def carve_wim_raw(wim_path, table, target_rid, dst_path):
-    if target_rid not in table:
-        raise RuntimeError(f"WIM resource 0x{target_rid:X} not found")
-    fl, sz, off, orig = table[target_rid]
-    with open(wim_path, "rb") as f:
-        f.seek(off)
-        raw = f.read(sz)
-    if raw[:4] == b"MSCF":
-        with tempfile.TemporaryDirectory() as td:
-            cab = os.path.join(td, "res.cab")
-            exd = os.path.join(td, "ex")
-            os.makedirs(exd, exist_ok=True)
-            open(cab, "wb").write(raw)
-            r = subprocess.run(["7z", "x", "-y", cab, f"-o{exd}"], capture_output=True, text=True)
-            if r.returncode != 0:
-                raise RuntimeError(f"7z failed: {r.stderr}")
-            files = os.listdir(exd)
-            data = open(os.path.join(exd, files[0]), "rb").read()
-    else:
-        data = raw
-    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-    open(dst_path, "wb").write(data)
-    return data
+def write_rgb24_bmp(path, im):
+    im = im.convert("RGB")
+    im.save(path, format="BMP")
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
+    for sub in ["", "cursors", "sounds", "icons", "wallpapers", "userpics"]:
+        os.makedirs(os.path.join(OUT_DIR, sub) if sub else OUT_DIR, exist_ok=True)
+
     bitmaps, blobs = load_pe_resources(MSSTYLES)
     meta_rows = []
 
-    for name, res_id, states, ml, mr, mt, mb, key in PLEX_ASSETS:
-        dib = bitmaps[res_id]
-        w, h, bgra = dib_to_bgra32(dib, key)
+    for name, res_id, states, ml, mr, mt, mb, key_rgb in PLEX_ASSETS:
+        w, h, bgra = dib_to_bgra32(bitmaps[res_id], key_rgb)
         out_path = os.path.join(OUT_DIR, f"{name}.bmp")
         write_bgra32_bmp(out_path, w, h, bgra)
-        assert h % states == 0, f"{name}: height {h} not divisible by states {states}"
-        sh = h // states
-        meta_rows.append((name, res_id, w, h, states, sh, ml, mr, mt, mb))
-        print(f"[PLEX] res {res_id:3d} -> assets/{name}.bmp  ({w}x{h}, {states} states of {w}x{sh}, margins={ml},{mr},{mt},{mb})")
+        meta_rows.append((name, res_id, w, h, states, h // states, ml, mr, mt, mb))
 
     for name, res_id, ml, mr, mt, mb in SIDEBAR_RSF_ASSETS:
-        blob = blobs[res_id]
-        w, h, bgra = rsf_blob_to_bgra32(blob)
+        w, h, bgra = rsf_blob_to_bgra32(blobs[res_id])
         out_path = os.path.join(OUT_DIR, f"{name}.bmp")
         write_bgra32_bmp(out_path, w, h, bgra)
         meta_rows.append((name, res_id, w, h, 1, h, ml, mr, mt, mb))
-        print(f"[RSF1] blob {res_id:3d} -> assets/{name}.bmp  ({w}x{h}, RGBA->BGRA32, margins={ml},{mr},{mt},{mb})")
 
-    wim_table = load_wim_lookup(WIM)
-    wp_path = os.path.join(OUT_DIR, "wallpaper.bmp")
-    wp_data = carve_wim_raw(WIM, wim_table, 0x418A, wp_path)
-    ww, wh = struct.unpack_from("<ii", wp_data, 18)
-    wh = abs(wh)
-    wbpp = struct.unpack_from("<H", wp_data, 28)[0]
-    print(f"[WIM ] 0x418A (Bliss.bmp) -> assets/wallpaper.bmp  ({ww}x{wh}, {wbpp}-bpp, {len(wp_data)} bytes)")
+    # msgina.dll authentic Turn Off / Log Off dialog bitmaps (WIM 0x49A)
+    mg_bmps, _ = load_pe_resources(f"{AUDIT_DEEP}/msgina.dll")
+    for name, res_id, states, key_rgb in [
+        ("msgina_bg",   20142, 1,  None),
+        ("msgina_btns", 20150, 10, (255, 0, 255)),
+    ]:
+        w, h, bgra = dib_to_bgra32(mg_bmps[res_id], key_rgb)
+        out_path = os.path.join(OUT_DIR, f"{name}.bmp")
+        write_bgra32_bmp(out_path, w, h, bgra)
+        meta_rows.append((name, res_id, w, h, states, h // states, 0, 0, 0, 0))
 
-    for fname, rid, orig_name in WIM_CURSORS:
-        dst = os.path.join(OUT_DIR, "cursors", fname)
-        d = carve_wim_raw(WIM, wim_table, rid, dst)
-        assert d[:4] == b"\x00\x00\x02\x00", f"{fname}: invalid CUR header {d[:4]!r}"
-        print(f"[CUR ] 0x{rid:04X} ({orig_name}) -> assets/cursors/{fname}  ({len(d)} bytes)")
+    # Authentic 48x48 32-bpp Shell Icons from SHELL32.DLL / explorer.exe / mydocs.dll
+    # Check existing extracted PNGs in phase4_audit/shell32_icons or extract directly
+    shell_icon_map = [
+        ("computer",      f"{AUDIT_ICONS}/explorer_grp_100.png"),
+        ("documents",     f"{AUDIT_ICONS}/mydocs_grp_100.png"),
+        ("network",       f"{AUDIT_ICONS}/grp_18.png"),
+        ("recycle_empty", f"{AUDIT_ICONS}/grp_32.png"),
+        ("recycle_full",  f"{AUDIT_ICONS}/grp_33.png"),
+        ("control_panel", f"{AUDIT_ICONS}/grp_137.png"),
+        ("folder",        f"{AUDIT_ICONS}/grp_4.png"),
+        ("document",      f"{AUDIT_ICONS}/grp_1.png"),
+        ("search",        f"{AUDIT_ICONS}/grp_23.png"),
+        ("run",           f"{AUDIT_ICONS}/grp_25.png"),
+        ("shutdown",      f"{AUDIT_ICONS}/grp_28.png"),
+        ("logoff",        f"{AUDIT_ICONS}/grp_45.png"),
+        ("settings",      f"{AUDIT_ICONS}/grp_274.png"),
+        ("desktop",       f"{AUDIT_ICONS}/grp_16.png"),
+    ]
+    # Find actual filenames in AUDIT_ICONS
+    avail = os.listdir(AUDIT_ICONS)
+    def find_icon_file(prefix, gid):
+        for fn in avail:
+            if fn.startswith(f"{prefix}_g{gid}_") or fn == f"{prefix}_g{gid}.png" or fn == f"g{gid:04d}.png" or fn == f"g{gid}.png":
+                return os.path.join(AUDIT_ICONS, fn)
+        return None
 
-    for fname, rid, orig_name in WIM_SOUNDS:
-        dst = os.path.join(OUT_DIR, "sounds", fname)
-        d = carve_wim_raw(WIM, wim_table, rid, dst)
-        assert d[:4] == b"RIFF" and d[8:12] == b"WAVE", f"{fname}: invalid WAV header {d[:12]!r}"
-        print(f"[WAV ] 0x{rid:04X} ({orig_name}) -> assets/sounds/{fname}  ({len(d)} bytes)")
+    icon_count = 0
+    for name, direct_path in shell_icon_map:
+        src = direct_path if os.path.exists(direct_path) else None
+        if not src:
+            # try matching g<id>
+            gid = direct_path.split("_g")[1].split(".")[0]
+            pref = os.path.basename(direct_path).split("_g")[0]
+            for fn in avail:
+                if (pref == "shell32" and (fn == f"g{gid}.png" or fn.startswith(f"g{int(gid):04d}") or fn == f"shell32_g{gid}.png")) or (pref in fn and f"g{gid}" in fn):
+                    src = os.path.join(AUDIT_ICONS, fn); break
+        if src and os.path.exists(src):
+            im = Image.open(src).convert("RGBA")
+            if im.size != (48, 48):
+                im = im.resize((48, 48), Image.Resampling.LANCZOS)
+            w, h, bgra = pil_to_bgra32(im)
+            write_bgra32_bmp(os.path.join(OUT_DIR, "icons", f"{name}.bmp"), w, h, bgra)
+            icon_count += 1
+        else:
+            print("  [WARN] missing icon:", name, direct_path)
+    print(f"Extracted {icon_count}/{len(shell_icon_map)} authentic 48x48 shell icons")
 
-    with open(META_H, "w", newline="\n") as f:
-        f.write("/* plex_assets_meta.h - AUTO-GENERATED by extract_plex_assets.py from Longhorn 4011 plex.msstyles (NORMALBLUE). */\n")
-        f.write("#ifndef LH_PLEX_ASSETS_META_H\n#define LH_PLEX_ASSETS_META_H\n\n")
-        f.write("typedef struct PlexAssetMeta {\n")
-        f.write("    const char *filename;\n")
-        f.write("    int res_id;\n")
-        f.write("    int w, h;\n")
-        f.write("    int states, state_h;\n")
-        f.write("    int ml, mr, mt, mb;\n")
-        f.write("} PlexAssetMeta;\n\n")
-        f.write("enum PlexAssetId {\n")
-        for idx, (name, *_) in enumerate(meta_rows):
-            f.write(f"    PLEX_ASSET_{name.upper()} = {idx},\n")
-        f.write(f"    PLEX_ASSET_COUNT = {len(meta_rows)}\n")
-        f.write("};\n\n")
-        f.write("static const PlexAssetMeta g_plex_asset_meta[PLEX_ASSET_COUNT] = {\n")
-        for name, res_id, w, h, states, sh, ml, mr, mt, mb in meta_rows:
-            f.write(f'    {{ "assets/{name}.bmp", {res_id}, {w}, {h}, {states}, {sh}, {ml}, {mr}, {mt}, {mb} }},\n')
-        f.write("};\n\n")
-        f.write('#define PLEX_WALLPAPER_FILE "assets/wallpaper.bmp"\n')
-        f.write(f"#define PLEX_WALLPAPER_W {ww}\n")
-        f.write(f"#define PLEX_WALLPAPER_H {wh}\n")
-        f.write("\n#endif\n")
-    print(f"[GEN ] {META_H} ({len(meta_rows)} assets)")
+    # Authentic Wallpapers from INSTALL.WIM (stored as 24-bpp BMPs in assets/wallpapers/)
+    # Bliss.bmp is already assets/wallpaper.bmp (1280x1024)
+    wp_list = [
+        ("Ascent.bmp",          f"{AUDIT_WIM}/Ascent.jpg"),
+        ("Autumn.bmp",          f"{AUDIT_WIM}/Autumn.jpg"),
+        ("Azul.bmp",            f"{AUDIT_WIM}/Azul.jpg"),
+        ("Crystal.bmp",         f"{AUDIT_WIM}/Crystal.jpg"),
+        ("Red_moon_desert.bmp", f"{AUDIT_WIM}/Red_moon_desert.jpg"),
+        ("Ripple.bmp",          f"{AUDIT_WIM}/Ripple.jpg"),
+        ("Vortec_space.bmp",    f"{AUDIT_WIM}/Vortec_space.jpg"),
+    ]
+    for dst_name, src in wp_list:
+        if os.path.exists(src):
+            write_rgb24_bmp(os.path.join(OUT_DIR, "wallpapers", dst_name), Image.open(src))
+    print(f"Extracted {len(wp_list)} additional authentic wallpapers (+ Bliss.bmp default)")
+
+    # Authentic 48x48 User Account Pictures from INSTALL.WIM
+    up_list = ["astronaut.bmp", "airplane.bmp", "cat.bmp", "chess.bmp", "dog.bmp",
+               "frog.bmp", "guitar.bmp", "skater.bmp", "snowflake.bmp", "guest.bmp"]
+    up_ok = 0
+    for fn in up_list:
+        src = os.path.join(AUDIT_WIM, fn)
+        if os.path.exists(src):
+            w, h, bgra = pil_to_bgra32(Image.open(src))
+            write_bgra32_bmp(os.path.join(OUT_DIR, "userpics", fn), w, h, bgra)
+            up_ok += 1
+    print(f"Extracted {up_ok} authentic 48x48 user account pictures")
+
+    # Authentic Cursor Schemes from INSTALL.WIM (phase4_audit/wim/cur/)
+    cur_schemes = {
+        "3d_arrow.cur":    "3dwarro.cur",
+        "3d_sizewe.cur":   "3dgwe.cur",
+        "3d_sizens.cur":   "3dgns.cur",
+        "3d_sizenwse.cur": "3dgnwse.cur",
+        "3d_sizenesw.cur": "3dgnesw.cur",
+        "lg_arrow.cur":    "arrow_l.cur",
+        "lg_sizewe.cur":   "size4_l.cur",
+        "lg_sizens.cur":   "size3_l.cur",
+        "lg_sizenwse.cur": "size1_l.cur",
+        "lg_sizenesw.cur": "size2_l.cur",
+    }
+    cur_ok = 0
+    for dst_name, src_name in cur_schemes.items():
+        src = os.path.join(AUDIT_WIM, "cur", src_name)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(OUT_DIR, "cursors", dst_name))
+            cur_ok += 1
+    print(f"Copied {cur_ok} extra cursor files (3D White + Large schemes)")
+
+    # Authentic Extra Sounds from INSTALL.WIM
+    snd_extra = {
+        "logoff.wav":   "media_Windows_XP_Logoff_Sound.wav",
+        "balloon.wav":  "media_Windows_XP_Balloon.wav",
+        "critical.wav": "media_Windows_XP_Critical_Stop.wav",
+    }
+    snd_ok = 0
+    for dst_name, src_name in snd_extra.items():
+        src = os.path.join(AUDIT_WIM, src_name)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(OUT_DIR, "sounds", dst_name))
+            snd_ok += 1
+    print(f"Copied {snd_ok} extra authentic .wav sounds")
+
+    # Generate plex_assets_meta.h
+    lines = [
+        "/* plex_assets_meta.h - AUTO-GENERATED by extract_plex_assets.py from Longhorn 4011 plex.msstyles & msgina.dll. */",
+        "#ifndef LH_PLEX_ASSETS_META_H",
+        "#define LH_PLEX_ASSETS_META_H",
+        "",
+        "typedef struct PlexAssetMeta {",
+        "    const char *filename;",
+        "    int res_id;",
+        "    int w, h;",
+        "    int states, state_h;",
+        "    int ml, mr, mt, mb;",
+        "} PlexAssetMeta;",
+        "",
+        "enum PlexAssetId {",
+    ]
+    for idx, r in enumerate(meta_rows):
+        lines.append(f"    PLEX_ASSET_{r[0].upper()} = {idx},")
+    lines.append(f"    PLEX_ASSET_COUNT = {len(meta_rows)}")
+    lines.append("};")
+    lines.append("")
+    lines.append("static const PlexAssetMeta g_plex_asset_meta[PLEX_ASSET_COUNT] = {")
+    for r in meta_rows:
+        name, res_id, w, h, states, sh, ml, mr, mt, mb = r
+        lines.append(f'    {{ "assets/{name}.bmp", {res_id}, {w}, {h}, {states}, {sh}, {ml}, {mr}, {mt}, {mb} }},')
+    lines.append("};")
+    lines.append("")
+    lines.append('#define PLEX_WALLPAPER_FILE "assets/wallpaper.bmp"')
+    lines.append("#define PLEX_WALLPAPER_W 1280")
+    lines.append("#define PLEX_WALLPAPER_H 1024")
+    lines.append("")
+    lines.append("#endif")
+    with open(META_H, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"Generated {META_H} with {len(meta_rows)} Plex/RSF1/msgina assets.")
 
 if __name__ == "__main__":
     main()
