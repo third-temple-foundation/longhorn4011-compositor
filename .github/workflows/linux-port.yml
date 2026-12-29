@@ -23,12 +23,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install native DRM headers
+      - name: Install native DRM headers and compilers
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential pkg-config libdrm-dev
+          sudo apt-get install --yes build-essential clang pkg-config libdrm-dev
 
-      - name: Compile and run software self-test
+      - name: Compile and run GCC software self-test
         run: make -C linux clean all check
 
       - name: Compile and run GCC static analyzer
@@ -36,11 +36,23 @@ jobs:
           make -C linux clean all check \
             CFLAGS="-O0 -g -std=c11 -Wall -Wextra -Wpedantic -Werror -fanalyzer"
 
-      - name: Compile and run AddressSanitizer and UndefinedBehaviorSanitizer
+      - name: Compile and run GCC AddressSanitizer and UndefinedBehaviorSanitizer
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           make -C linux clean all check \
+            CFLAGS="-O1 -g -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            LDFLAGS="-fsanitize=address,undefined"
+
+      - name: Compile and run Clang software self-test
+        run: make -C linux clean all check CC=clang
+
+      - name: Compile and run Clang AddressSanitizer and UndefinedBehaviorSanitizer
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          make -C linux clean all check CC=clang \
             CFLAGS="-O1 -g -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined"
