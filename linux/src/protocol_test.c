@@ -78,8 +78,11 @@ static void protocol_test_child(void)
 
     if (lh_client_connect(&client) != 0)
         _exit(10);
-    if (lh_client_window_create(&client, 2, 3, 80, 60) != 0)
+    if (lh_client_window_create(&client, 2, 3, 80, 60) != 0) {
+        fprintf(stderr, "LOCAL_PROTOCOL_CREATE_FAILED errno=%d (%s)\n",
+                errno, strerror(errno));
         _exit(11);
+    }
     if (lh_client_connect(&peer) != 0)
         _exit(38);
     if (lh_client_set_title(&client, "Protocol Self Test") != 0)
