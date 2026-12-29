@@ -1178,7 +1178,7 @@ int lh_client_clipboard_set(LhClient *client,
     LhClipboardData format;
     if ((!text && length) || length >= LH_PROTOCOL_CLIPBOARD_SIZE ||
         (text && memchr(text, '\0', length) != NULL)) {
-        errno = length >= LH_PROTOCOL_CLIPBOARD_SIZE ? EMSGSIZE : EINVAL;
+        errno = length >= LH_PROTOCOL_CLIPBOARD_SIZE ? E2BIG : EINVAL;
         return -1;
     }
     format.mime_type = "text/plain;charset=utf-8";
@@ -1194,10 +1194,13 @@ int lh_client_clipboard_get(LhClient *client, char *buffer,
     size_t needed = 0;
     int saved;
 
-    if (!length) {
+    if (!length || (capacity && !buffer)) {
         errno = EINVAL;
         return -1;
     }
+    *length = 0;
+    if (buffer && capacity)
+        buffer[0] = '\0';
     memset(&offer, 0, sizeof(offer));
     offer.fd = -1;
     if (lh_client_clipboard_offer_get(client, &offer) != 0) {
